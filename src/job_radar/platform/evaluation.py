@@ -145,6 +145,24 @@ class Evaluator:
         if self.owned_client:
             self.client.close()
 
+    def settle_usage(self, ledger, stage, usage, input_price, output_price):
+        if not isinstance(usage, dict):
+            raise ValueError("Invalid usage envelope")
+        inp = usage.get("input_tokens" if stage == "jev" else "prompt_tokens")
+        out = usage.get("output_tokens" if stage == "jev" else "completion_tokens")
+        valid_input = type(inp) is int and inp >= 0
+        valid_output = type(out) is int and out >= 0
+        cost = usage.get("cost")
+        if type(cost) in {int, float} and math.isfinite(cost) and cost >= 0:
+            # A reported charge is authoritative even when token counters
+            # are missing. Never replace it with a smaller reservation.
+            self.store.settle(ledger, cost, inp if valid_input else None, out if valid_output else None,
+                              "complete" if valid_input and valid_output else "usage_partial")
+        elif valid_input and valid_output:
+            self.store.settle(ledger, (inp * input_price + out * output_price) / 1_000_000, inp, out)
+        else:
+            self.store.settle(ledger, None, None, None, "usage_unknown")
+
     def request(self, stage, payload):
         secret = self.store.secret(self.user_id, "openrouter", self.vault)
         if not secret:
@@ -164,23 +182,22 @@ class Evaluator:
             endpoint = "systemone" if stage == "jev" else "chat/completions"
             response = self.client.post(f"https://openrouter.ai/api/v1/{endpoint}", headers={"Authorization": f"Bearer {secret}"}, json=payload)
             if response.status_code != 200:
+                # Some failed requests still report billable usage. Parse only
+                # accounting data; upstream messages are never exposed.
+                try:
+                    failure = response.json()
+                except ValueError:
+                    failure = None
+                if isinstance(failure, dict) and isinstance(failure.get("usage"), dict):
+                    self.settle_usage(ledger, stage, failure["usage"], input_price, output_price)
+                    settled = True
                 if response.status_code in {400, 404, 422}:
                     raise ProviderError(f"OpenRouter rejected this model request (HTTP {response.status_code}). Check model availability and structured-output support. No automatic paid retry was made.")
                 raise ProviderError(f"OpenRouter returned HTTP {response.status_code}. Check credentials, credit and rate limits. No automatic paid retry was made.")
             data = response.json()
             if not isinstance(data, dict):
                 raise ValueError("Invalid response object")
-            usage = data.get("usage", {})
-            inp = usage.get("input_tokens" if stage == "jev" else "prompt_tokens")
-            out = usage.get("output_tokens" if stage == "jev" else "completion_tokens")
-            if type(inp) is int and type(out) is int and inp >= 0 and out >= 0:
-                actual = (inp * input_price + out * output_price) / 1_000_000
-                cost = usage.get("cost")
-                if type(cost) in {int, float} and math.isfinite(cost) and cost >= 0:
-                    actual = cost
-                self.store.settle(ledger, actual, inp, out)
-            else:
-                self.store.settle(ledger, None, None, None, "usage_unknown")
+            self.settle_usage(ledger, stage, data.get("usage", {}), input_price, output_price)
             settled = True
             # A provider can return an error envelope with HTTP 200. Treat this
             # as systemic, not as malformed model content on each vacancy.
@@ -190,6 +207,16 @@ class Evaluator:
                 for choice in choices)
             if data.get("error") is not None or choice_error:
                 raise ProviderError("OpenRouter reported a provider error; check service health and connection settings. No automatic paid retry was made.")
+            if stage == "jev":
+                valid_envelope = isinstance(data.get("answers"), dict)
+            else:
+                candidate = choices[0] if isinstance(choices, list) and choices else None
+                message = candidate.get("message") if isinstance(candidate, dict) else None
+                valid_envelope = (isinstance(message, dict) and isinstance(candidate.get("finish_reason"), str)
+                                  and (isinstance(message.get("content"), str) or message.get("refusal")
+                                       or candidate["finish_reason"] == "length"))
+            if not valid_envelope:
+                raise ProviderError("OpenRouter returned an unusable response envelope; check the model route. No automatic paid retry was made.")
             return data
         except (httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
             if not settled:

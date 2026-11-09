@@ -258,3 +258,86 @@ def test_partial_batch_still_sends_completion_digest_with_failed_count(platform,
         assert status == "partial" and progress["evaluated"] == 2 and progress["failed"] == 1
         assert len(sent) == 1 and "1 failed" in sent[0]["text"]
         assert store.db.execute("SELECT status FROM deliveries").fetchone()[0] == "sent"
+
+
+@pytest.mark.parametrize("body,screening", [
+    ({}, "llm"), ({"choices": []}, "llm"), ({"choices": [None]}, "llm"),
+    ({"choices": [{}]}, "llm"), ({"choices": [{"finish_reason": "stop", "message": []}]}, "llm"),
+    ({"choices": [{"finish_reason": "stop", "message": {}}]}, "llm"),
+    ({"choices": [{"finish_reason": "stop", "message": {"content": []}}]}, "llm"),
+    ({"choices": [{"message": {"content": "{}"}}]}, "llm"),
+    ({}, "jev"), ({"answers": []}, "jev"),
+])
+def test_unusable_provider_envelope_stops_the_batch_immediately(platform, payload, body, screening):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        return httpx.Response(200, json=body)
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload, screening=screening)
+        status, run, progress, _ = perform(store, vault, alice, client)
+        assert status == "partial" and len(calls) == 1 and progress["failed"] == 1
+        assert progress["evaluated"] == 0 and progress["pending"] == 3
+        assert "unusable response envelope" in run["error"]
+        assert store.db.execute("SELECT charged_usd,status FROM usage_ledger").fetchone()[0] is None
+
+
+@pytest.mark.parametrize("counters,expected_tokens", [
+    ({}, (None, None)), ({"prompt_tokens": 100}, (100, None)),
+    ({"completion_tokens": 5}, (None, 5)),
+    ({"prompt_tokens": True, "completion_tokens": -1}, (None, None)),
+])
+@pytest.mark.parametrize("provider_error", [False, True])
+def test_reported_cost_is_preserved_without_complete_token_counters(platform, payload, counters, expected_tokens, provider_error):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        data = {"error": {"code": 502}} if provider_error else reply(request).json()
+        data["usage"] = {"cost": .25} | counters
+        return httpx.Response(200, json=data)
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload, count=1)
+        status, _, progress, _ = perform(store, vault, alice, client)
+        assert len(calls) == 1 and status == ("partial" if provider_error else "complete")
+        ledger = store.db.execute("SELECT * FROM usage_ledger").fetchone()
+        assert ledger["charged_usd"] == .25 and ledger["status"] == "usage_partial"
+        assert (ledger["input_tokens"], ledger["output_tokens"]) == expected_tokens
+        assert store.spending(alice) == .25
+
+
+def test_known_charge_without_tokens_enforces_budget_before_next_job(platform, payload):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        data = malformed(request, "schema").json()
+        data["usage"] = {"cost": .5}
+        return httpx.Response(200, json=data)
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload)
+        status, run, progress, _ = perform(store, vault, alice, client)
+        assert status == "partial" and len(calls) == 1 and progress["pending"] == 3
+        assert "budget reached" in run["error"] and store.spending(alice) == .5
+
+
+@pytest.mark.parametrize("status_code", [400, 402, 429, 502])
+def test_non_200_reported_charge_is_retained_without_token_counters(platform, payload, status_code):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        return httpx.Response(status_code, json={"error": {"message": "fake-openrouter-only"}, "usage": {"cost": .25}})
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload)
+        status, run, progress, _ = perform(store, vault, alice, client)
+        assert status == "partial" and len(calls) == 1 and progress["pending"] == 3
+        assert f"HTTP {status_code}" in run["error"] and "fake-openrouter-only" not in run["error"]
+        assert store.spending(alice) == .25
+        ledger = store.db.execute("SELECT charged_usd,status FROM usage_ledger").fetchone()
+        assert tuple(ledger) == (.25, "usage_partial")
