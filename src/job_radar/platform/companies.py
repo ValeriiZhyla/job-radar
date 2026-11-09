@@ -184,6 +184,7 @@ def evidence_sources(store, user_id, company_id, product_id=None):
             details['source_context'] = item['source_context']
         sources.append({'id': f"e{item['id']}_{item['field']}", 'text': json.dumps(details, ensure_ascii=False),
                         'source_url': item['source_url'], 'observed_at': item['observed_at'],
+                        'bounded': True,
                         'kind': 'Public sourced observation' if item['public'] else 'Private sourced observation'})
     for item in visible_products(store, user_id, company_id):
         if item['stale'] or product_id is not None and item['id'] != product_id:

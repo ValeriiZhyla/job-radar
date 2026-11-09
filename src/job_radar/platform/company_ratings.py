@@ -59,7 +59,9 @@ def profile_url(value, source, company_name, exact=False):
     if not any(host == d or host.endswith('.' + d) for d in SOURCES[source]['domains']):
         raise ValueError
     path = unquote(urlsplit(url).path)
-    pattern = {'indeed': r'/cmp/([^/]+)(?:/.*)?', 'comparably': r'/companies/([^/]+)(?:/.*)?',
+    sections = r'culture|compensation|leadership|professional-development|work-life-balance'
+    pattern = {'indeed': r'/cmp/([^/]+)(?:/(?:reviews|about|salaries))?',
+               'comparably': r'/companies/([^/]+)(?:/(?:' + sections + r'|reviews(?:/(?:' + sections + r'))?))?',
                'levels': r'/companies/([^/]+)/salaries(?:/.*)?'}[source]
     match = re.fullmatch(pattern, path.rstrip('/'), re.I)
     canonical = lambda text: ''.join(c for c in text.casefold() if c.isalnum())
@@ -106,6 +108,14 @@ def validated_observation(item, citation, source, company_name):
     content = citation['content'][:2000]
     if item.source_context:
         raise ValueError  # Context is attached by the adapter, never generated.
+    if source != 'levels':
+        # Search snippets may begin inside an individual review even when the
+        # URL names the company. Do not drop an attribution in another clause
+        # or paragraph and reclassify its score as a company-wide aggregate.
+        attribution = (r'\b(?:review(?:ed)?\s+(?:by|from)|(?:current|former)[\s-]+employee|anonymous|reviewer)\b'
+                       r'|(?:^|\n|\.\s+)[^\n:()]{2,100}\([^\n()]{2,160}\)')
+        if re.search(attribution, content, re.I):
+            raise ValueError
     # Publish the complete source clause, never a selected fragment hiding a
     # range/qualifier or a neighboring metric's denominator.
     clauses = re.split(r'(?<=[.!?])\s+|\n\s*\n|\[\.\.\.\]', content)
@@ -146,9 +156,19 @@ def validated_observation(item, citation, source, company_name):
     # expanding that review could disclose the reviewer's name or job details.
     if not re.match(r'(?:#{1,6}\s*)?' + prefix + label + r'(?!\w)', normalize(clause), re.I):
         raise ValueError
+    count = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
+    if source == 'indeed' and not re.search(r'\b(?:based on|from)\s+' + count + r'\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I):
+        # Individual Indeed reviews use the same 1–5 category labels. Only a
+        # quoted sample of reviews/ratings establishes an aggregate here.
+        raise ValueError
+    scope = (r'(?:\s+' + re.escape(item.scope) + r')?' if item.scope.casefold() in {'worldwide', 'globally', 'global'}
+             else r'(?:\s+(?:in|for)\s+' + re.escape(item.scope) + r')?' if item.scope else '')
+    sample = r'(?:,?\s*(?:based on|from)\s*(?:' + count + r'\s+(?:employee\s+)?(?:reviews|ratings)|employee feedback))?'
+    raw_grammar = (r'(?:#{1,6}\s*)?' + prefix + label + r'\s*(?:(?:rating|score)\s*)?:?\s*'
+                   r'(?:[ABCDF][+-]?(?:\s+grade)?|\d{1,3}(?:\.\d+)?(?:\s*(?:/|out of)\s*(?:5|100)(?:\s+stars?)?)?)'
+                   r'(?:\s+or (?:higher|lower))?' + sample + scope + r'[.!]?')
     if item.value is None:
-        aggregate = r'(?<!\w)' + label + r'\s*(?:rating|score|grade|:|\n|\d|[ABCDF][+-]?\b)'
-        if item.scale is not None or item.review_count is not None or not re.search(aggregate, clause, re.I):
+        if item.scale is not None or item.review_count is not None or not re.fullmatch(raw_grammar, normalize(clause), re.I):
             raise ValueError
         return item
     if item.scale != SOURCES[source]['scale']:
@@ -165,15 +185,15 @@ def validated_observation(item, citation, source, company_name):
         counts = re.findall(r'\b(?:based on|from)\s+([1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I)
         if len(counts) != 1 or int(counts[0].replace(',', '')) != item.review_count:
             raise ValueError
-    count = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
     suffix = r'(?:\s+stars?)?(?:,?\s*(?:based on|from)\s+' + count + r'\s+(?:employee\s+)?(?:reviews|ratings))?'
-    if item.scope:
-        suffix += r'(?:\s+(?:(?:in|for)\s+)?' + re.escape(item.scope) + r')?'
+    suffix += scope
     grammar = prefix + pattern + suffix + r'[.!]?'
     if not re.fullmatch(grammar, normalize(clause), re.I):
         # A quoted qualifier, subgroup, historical comparison or bound must
         # not become a falsely precise current aggregate. Keep the original
         # extract, with no normalized number/count/denominator.
+        if not re.fullmatch(raw_grammar, normalize(clause), re.I):
+            raise ValueError
         item.value = item.scale = item.review_count = None
     return item
 
@@ -189,11 +209,13 @@ def request_ratings(evaluator, company, sources):
                 'Use not_found when this bounded search provides no usable metrics, unavailable when access is blocked. '
                 'Missing results are normal; return an empty observations list. Never infer a low score or zero. '
                 'Do not bypass logins/paywalls or use other websites. Cite returned company profile URLs only. '
-                'Use aggregate profile metrics only, not individual review bodies, reviewer identities or personal data. '
+                'Use aggregate profile metrics only, not individual review URLs/bodies, reviewer identities or personal data. '
+                'If a profile shortens the employer legal name, require an explicit primary Website association matching known_website; otherwise return ambiguous. '
+                'For Indeed, the same metric extract must include based on/from N reviews or ratings to establish aggregate provenance; otherwise return not_found. '
                 'Indeed workplace metrics retain scale 5. Comparably numeric culture, leadership, professional development and compensation scores retain scale 100. '
                 'Indeed job security & advancement is a combined metric, not a pure career-growth score. Preserve its label in the source text. '
                 'Do not convert letter grades, ranks, percentages, eNPS or percentiles. Numeric metadata requires a labeled score with explicit /5 or /100 denominator. '
-                'If a workplace score is shown as a letter grade or separate table rows, preserve a short contiguous labeled source extract with value, scale and review_count null instead. '
+                'If a workplace score is shown as a letter grade or separate table rows, preserve only the short contiguous aggregate label/score/sample block with value, scale and review_count null instead. '
                 'For Levels.fyi return only compensation field, source_kind public_reporting, with value, scale and review_count null and unit empty. '
                 'Keep the full salary context including role, level, country/location, currency, period and base/total distinction in the quoted text where provided. '
                 'Never annualize, convert currency or treat these company reports as pay disclosed for a vacancy. '

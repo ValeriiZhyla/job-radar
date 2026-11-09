@@ -443,3 +443,52 @@ def test_long_salary_context_is_persisted_supplied_to_evaluation_and_escaped_in_
         page = client.get('/companies/1').text
         assert 'Pay source context' in page and 'Staff Engineer L6' in page
         assert '<script>untrusted_source()' not in page and '&lt;script&gt;untrusted_source()' in page
+
+
+@pytest.mark.parametrize('separator', ['\n\n', '. ', '\n\nReview of Acme\n\n'])
+@pytest.mark.parametrize('numeric', [False, True])
+def test_individual_attribution_in_other_paragraphs_cannot_become_aggregate(separator, numeric):
+    quote = 'Pay and benefits rating: 1 out of 5.'
+    result = extract('indeed', quote, 'Jane Doe (Engineer, Berlin)' + separator + quote,
+                     **({'value': 1, 'scale': 5} if numeric else {}))
+    assert result['status'] != 'found' and result['observations'] == []
+
+
+@pytest.mark.parametrize('quote', ['Pay and benefits rating: 1 out of 5, reviewed by Jane Doe (Engineer, Berlin).',
+                                 'Pay and benefits rating: 1 out of 5\nJane Doe (Engineer, Berlin)'])
+def test_aggregate_looking_metric_cannot_share_reviewer_identity(platform, quote):
+    db, vault, alice, bob, company = setup(platform)
+    def mutate(data, envelope):
+        block = next(b for b in data['sources'] if b['source'] == 'indeed')
+        block['observations'][0].update(field='compensation_rating', text=quote, value=None, scale=None, review_count=None, scope='')
+        next(c['url_citation'] for c in envelope['choices'][0]['message']['annotations'] if c['url_citation']['url'] == PROFILES['indeed'])['content'] = quote
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'partial'
+        assert not any('Jane Doe' in source['text'] for source in store.company_sources(bob, 'Acme'))
+
+
+@pytest.mark.parametrize('source,url', [('indeed', 'https://www.indeed.com/cmp/Acme/reviews/review-by-jane-doe'),
+                                      ('comparably', 'https://www.comparably.com/companies/acme/reviews/123456')])
+def test_individual_review_urls_are_not_aggregate_profile_sources(source, url):
+    with pytest.raises(ValueError):
+        company_ratings.profile_url(url, source, 'Acme')
+
+
+def test_table_escaping_cannot_remove_salary_qualifiers_from_actual_evaluation_passage(platform):
+    from job_radar.platform.evaluation import context
+    from job_radar.platform.models import Settings
+    db, vault, alice, bob, company = setup(platform)
+    scope = 'Senior Software Engineers in compensation survey cohorts across company engineering teams in the United States and Canada'
+    quote = ('Median annual salary range is USD 180,000 to 300,000 for ' + scope
+             + ', based on survey samples for levels L3, L4, L5, L6, L7 and L8 with separately reported components for base, bonus and stock and with pay data grouped into regions, engineering disciplines and management tracks according to the selected employer profile and survey year')
+    ending = '\n\nAll amounts are TOTAL compensation including equity, United States only.'
+    prefix = 'Acme salaries\n' + 'L3\nL4\nL5\nL6\n' * 200
+    content = prefix[:2000-len(quote)-len(ending)-2] + '\n\n' + quote + ending
+    assert len(content) == 2000
+    item = extract('levels', quote, content, scope=scope)['observations'][0]
+    with Store(db) as store:
+        save_observation(store, company['id'], None, item)
+        sources = store.company_sources(alice, 'Acme')
+        job = dict(store.db.execute('SELECT * FROM jobs').fetchone())
+        passage = next(v for k, v in context(job, Settings(), sources)['passages'].items() if k.endswith('_compensation'))
+        assert 'All amounts are TOTAL compensation including equity, United States only.' in passage
