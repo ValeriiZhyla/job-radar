@@ -11,6 +11,26 @@ from job_radar.platform.evaluation import BudgetReached, JobAssessmentError, Pro
 from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
 from job_radar.storage.repository import now
 
+
+def exact_employee_count(text):
+    """Accept only one unqualified literal count; preserve other quotes as ranges."""
+    text = ' '.join(text.split()).casefold()
+    # Dates are not numeric ranges. Other separators/bounds remain ambiguous.
+    working = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', '', text)
+    qualifiers = (r'\b(?:between|from|over|under|about|around|approximately|approx|roughly|circa|some|nearly|almost|'
+                  r'exceeding|estimated|estimate|more[ -]+than|less[ -]+than|fewer[ -]+than|at[ -]+least|at[ -]+most|'
+                  r'up[ -]+to|upwards[ -]+of|in[ -]+excess[ -]+of|minimum|maximum|über|unter|rund|etwa|ungefähr|'
+                  r'mindestens|höchstens|zwischen|bis[ -]+zu)\b')
+    if (re.search(qualifiers, working) or re.search(r'[<>~≈≥≤]\s*\d|\d\s*[+~≈]', working)
+            or re.search(r'\d\s*(?:[-–—/]|\bto\b|\band\b|\bor\b|\bbis\b)\s*\d', working)
+            or re.search(r'\bor\s+(?:less|fewer|more)\b', working)
+            or re.search(r'\d[.]\d|\d\s+\d', working)):
+        return None
+    employee = r'(?:employees|people|staff|team members|mitarbeitende|mitarbeiter(?:innen)?)'
+    number = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
+    matches = re.findall(r'(?<![\w.,])(' + number + r')\s+' + employee + r'\b', text)
+    return int(matches[0].replace(',', '')) if len(matches) == 1 else None
+
 def request_research(evaluator, company):
     _, inp, out = OPENROUTER_MODELS[evaluator.settings.company_research_model]
     parameters = {'engine': 'exa', 'max_results': 3, 'max_total_results': 3, 'max_uses': 1,
@@ -86,7 +106,8 @@ def request_research(evaluator, company):
         for item in result.products:
             source = normalize(citations[item.source_url])
             description = normalize(item.description)
-            if description not in source or not re.search(r'(?<!\w)' + re.escape(normalize(item.name)) + r'(?!\w)', description):
+            if (not re.search(r'(?<!\w)' + re.escape(description) + r'(?!\w)', source)
+                    or not re.search(r'(?<!\w)' + re.escape(normalize(item.name)) + r'(?!\w)', description)):
                 raise ValueError
             for label in item.labels:
                 supports = LABEL_SUPPORT.get(label, (label.replace('-', ' '),))
@@ -97,9 +118,9 @@ def request_research(evaluator, company):
                 raise ValueError
             source = normalize(citations[item.source_url])
             text = normalize(item.text)
-            if text not in source or item.scale is not None or item.review_count is not None:
+            if not re.search(r'(?<!\w)' + re.escape(text) + r'(?!\w)', source) or item.scale is not None or item.review_count is not None:
                 raise ValueError
-            if item.scope and normalize(item.scope) not in text:
+            if item.scope and not re.search(r'(?<!\w)' + re.escape(normalize(item.scope)) + r'(?!\w)', text):
                 raise ValueError
             topics = {'engineering': ('engineering', 'architecture', 'testing', 'code review', 'reliability', 'software', 'entwicklung'),
                       'career': ('career', 'mentoring', 'mentorship', 'training', 'learning', 'progression', 'promotion', 'karriere', 'weiterbildung'),
@@ -109,13 +130,15 @@ def request_research(evaluator, company):
                 raise ValueError
             if item.field != 'employee_count' and (item.value is not None or item.unit):
                 raise ValueError
-            if item.value is not None:
-                number = str(int(item.value))
-                count_text = text.replace(',', '')
-                employee = r'(?:employees|people|staff|team members)'
-                if (item.unit != 'employees'
-                        or not re.search(r'(?<!\d)' + number + r'\s+' + employee + r'\b', count_text)
-                        or re.search(r'(?:over|about|approximately|more than|at least|up to|[~>])\s*' + number + r'\b', count_text)):
+            if item.field == 'employee_count':
+                count = exact_employee_count(text)
+                if count is None:
+                    # Never silently publish a range endpoint, decimal suffix
+                    # or approximate figure as an exact shared headcount.
+                    item.field, item.value, item.unit = 'employee_range', None, ''
+                elif item.value is None:
+                    item.unit = ''
+                elif item.value is not None and (item.unit != 'employees' or item.value != count):
                     raise ValueError
             if item.as_of and item.as_of.isoformat() not in text:
                 raise ValueError

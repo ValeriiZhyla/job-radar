@@ -540,3 +540,35 @@ def test_legacy_freeform_notes_follow_the_users_employer_association(platform, p
         assert store.db.execute('SELECT company FROM company_evidence WHERE user_id=?', (alice,)).fetchone()[0] == 'ClientCo'
         assert any('client publishes' in s['text'] for s in store.company_sources(alice, 'Acme', 1))
         assert not any('client publishes' in s['text'] for s in store.company_sources(bob, 'Acme', 1))
+
+
+@pytest.mark.parametrize('text,value,expected', [
+    ('Acme has between 100 and 200 employees worldwide.', 200, None),
+    ('Acme has fewer than 200 employees worldwide.', 200, None),
+    ('Acme has 1.200 employees worldwide.', 200, None),
+    ('Acme reports 20.0 employees worldwide.', 0, None),
+    ('Acme has 1 200 employees worldwide.', 200, None),
+    ('Acme has 100–200 employees worldwide.', 200, None),
+    ('Acme has 200+ employees worldwide.', 200, None),
+    ('Acme has approximately 200 employees worldwide.', 200, None),
+    ('Acme has at most 200 employees worldwide.', 200, None),
+    ('Acme has 200 employees or fewer worldwide.', 200, None),
+    ('Acme has 1,200 employees worldwide.', 1200, 1200),
+    ('Acme has 200 employees worldwide.', 200, 200),
+    ('As of 2020-01-01, Acme has 200 employees worldwide.', 200, 200),
+])
+def test_shared_headcount_does_not_turn_bounds_or_separators_into_exact_values(platform, text, value, expected):
+    db, vault, alice, bob, company = prepare(platform)
+    def mutate(data, envelope):
+        item = data['observations'][1]
+        item.update(text=text, value=value)
+        data['observations'] = [item]
+        data['products'] = []
+        envelope['choices'][0]['message']['annotations'][0]['url_citation']['content'] = text
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, lambda req: research_response(req, mutate))[0] == 'complete'
+        fact = store.db.execute('SELECT * FROM company_observations WHERE owner_id IS NULL').fetchone()
+        assert fact['value'] == expected
+        assert fact['text'] == text
+        assert fact['field'] == ('employee_range' if expected is None else 'employee_count')
+        assert store.spending(alice) == .009
