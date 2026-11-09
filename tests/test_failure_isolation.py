@@ -341,3 +341,59 @@ def test_non_200_reported_charge_is_retained_without_token_counters(platform, pa
         assert store.spending(alice) == .25
         ledger = store.db.execute("SELECT charged_usd,status FROM usage_ledger").fetchone()
         assert tuple(ledger) == (.25, "usage_partial")
+
+
+@pytest.mark.parametrize("stage", ["text", "jev"])
+@pytest.mark.parametrize("status_code", [200, 502])
+@pytest.mark.parametrize("counter", [2**63, 10**100])
+def test_oversized_token_counters_do_not_discard_reported_cost(platform, stage, status_code, counter):
+    from job_radar.platform.evaluation import Evaluator, ProviderError
+    db, key, alice, _ = platform
+    with Store(db) as store:
+        vault = Vault(key)
+        store.save_secret(alice, "openrouter", "fake-openrouter-only", vault)
+        settings = store.settings(alice)
+        run_id = store.enqueue(alice, "evaluate")
+        field = "prompt_tokens" if stage == "text" else "input_tokens"
+        body = {"error": {"code": 502}, "usage": {"cost": .25, field: counter}}
+        with httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(status_code, json=body))) as client:
+            evaluator = Evaluator(store, vault, alice, run_id, settings, client)
+            with pytest.raises(ProviderError):
+                evaluator.request(stage, {"model": settings.openrouter_model if stage == "text" else settings.openrouter_jev_model})
+        ledger = store.db.execute("SELECT charged_usd,input_tokens,output_tokens,status FROM usage_ledger").fetchone()
+        assert tuple(ledger) == (.25, None, None, "usage_partial")
+        assert store.spending(alice) == .25
+
+
+def test_large_integer_reported_cost_uses_real_storage_and_blocks_more_work(platform, payload):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        data = malformed(request, "schema").json()
+        data["usage"] = {"cost": 10**20}
+        return httpx.Response(200, json=data)
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload)
+        status, run, progress, _ = perform(store, vault, alice, client)
+        assert status == "partial" and len(calls) == 1 and progress["pending"] == 3
+        assert "budget reached" in run["error"] and store.spending(alice) == 1e20
+
+
+@pytest.mark.parametrize("cost", [10**400, "0.25", True, -1])
+def test_unusable_cost_metadata_stops_safely_and_retains_reservation(platform, payload, cost):
+    db, key, alice, _ = platform
+    calls = []
+    def transport(request):
+        calls.append(request)
+        data = reply(request).json()
+        data["usage"] = {"cost": cost}
+        return httpx.Response(200, json=data)
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        vault = Vault(key)
+        prepare(store, vault, alice, payload)
+        status, run, progress, _ = perform(store, vault, alice, client)
+        assert status == "partial" and len(calls) == 1 and progress["pending"] == 3
+        ledger = store.db.execute("SELECT charged_usd,status,reserved_usd FROM usage_ledger").fetchone()
+        assert ledger["charged_usd"] is None and ledger["status"] == "uncertain" and ledger["reserved_usd"] > 0

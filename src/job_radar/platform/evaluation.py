@@ -150,13 +150,17 @@ class Evaluator:
             raise ValueError("Invalid usage envelope")
         inp = usage.get("input_tokens" if stage == "jev" else "prompt_tokens")
         out = usage.get("output_tokens" if stage == "jev" else "completion_tokens")
-        valid_input = type(inp) is int and inp >= 0
-        valid_output = type(out) is int and out >= 0
+        # SQLite stores counters as signed 64-bit integers. Bad counters must
+        # never prevent us from retaining an otherwise valid reported charge.
+        valid_input = type(inp) is int and 0 <= inp <= 2**63-1
+        valid_output = type(out) is int and 0 <= out <= 2**63-1
         cost = usage.get("cost")
-        if type(cost) in {int, float} and math.isfinite(cost) and cost >= 0:
+        if cost is not None:
+            if type(cost) not in {int, float} or not 0 <= cost <= 1.7976931348623157e308:
+                raise ValueError("Invalid reported cost")
             # A reported charge is authoritative even when token counters
             # are missing. Never replace it with a smaller reservation.
-            self.store.settle(ledger, cost, inp if valid_input else None, out if valid_output else None,
+            self.store.settle(ledger, float(cost), inp if valid_input else None, out if valid_output else None,
                               "complete" if valid_input and valid_output else "usage_partial")
         elif valid_input and valid_output:
             self.store.settle(ledger, (inp * input_price + out * output_price) / 1_000_000, inp, out)
