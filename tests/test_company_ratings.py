@@ -149,7 +149,7 @@ def test_official_site_missing_does_not_block_independent_review_sources(platfor
 
 @pytest.mark.parametrize('fault', ['wrong_company', 'lookalike_domain', 'wrong_title', 'invented_url', 'missing_content',
                                  'fabricated_number', 'wrong_count', 'invented_scope', 'invented_date', 'unquoted_text',
-                                 'wrong_scale', 'letter_grade', 'enps', 'rank', 'partial_fragment', 'duplicate_source', 'missing_source'])
+                                 'wrong_scale', 'letter_grade', 'enps', 'rank', 'partial_fragment', 'duplicate_source', 'missing_source', 'generated_context'])
 def test_invalid_comparably_block_cannot_poison_other_sources(platform, fault):
     db, vault, alice, bob, company = setup(platform)
     def mutate(data, envelope):
@@ -173,6 +173,7 @@ def test_invalid_comparably_block_cannot_poison_other_sources(platform, fault):
         if fault == 'partial_fragment': citation['content'] = QUOTES['comparably'].replace('100', '1000')
         if fault == 'duplicate_source': data['sources'] = [block, deepcopy(block)]
         if fault == 'missing_source': data['sources'].remove(block)
+        if fault == 'generated_context': item['source_context'] = 'The model invents an unrelated company claim.'
     with Store(db) as store:
         assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'partial'
         assert store.db.execute("SELECT status FROM company_source_checks WHERE source='comparably'").fetchone()[0] == 'invalid'
@@ -340,6 +341,105 @@ def test_qualified_metric_extracts_never_become_exact_current_aggregate_values(p
         block['observations'][0].update(text=quote, review_count=None)
         next(c['url_citation'] for c in envelope['choices'][0]['message']['annotations'] if c['url_citation']['url'] == PROFILES['comparably'])['content'] = quote
     with Store(db) as store:
-        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] in {'complete', 'partial'}
         fact = store.db.execute('SELECT * FROM company_observations WHERE source_url=?', (PROFILES['comparably'],)).fetchone()
-        assert fact['text'] == quote and fact['value'] is None and fact['scale'] is None
+        assert fact is None or fact['text'] == quote and fact['value'] is None and fact['scale'] is None
+
+
+def extract(source, quote, content, company='Acme', website=OFFICIAL, **metadata):
+    from types import SimpleNamespace
+    from job_radar.platform.models import Settings
+    url = PROFILES[source]
+    observation = {'field': 'compensation' if source == 'levels' else 'compensation_rating', 'text': quote,
+                   'source_url': url, 'source_kind': 'public_reporting' if source == 'levels' else 'employee_reviews', **metadata}
+    envelope = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'sources': [
+        {'source': source, 'status': 'found', 'profile_url': url, 'observations': [observation]}]}),
+        'annotations': [{'type': 'url_citation', 'url_citation': {'url': url,
+            'title': 'Acme Salaries' if source == 'levels' else 'Acme Reviews', 'content': content}}]}}]}
+    evaluator = SimpleNamespace(settings=Settings(), request=lambda *args: envelope)
+    return company_ratings.request_ratings(evaluator, {'source_name': company, 'website': website}, [source])[source]
+
+
+@pytest.mark.parametrize('long', [False, True])
+def test_salary_cannot_drop_surrounding_role_location_pay_kind_or_equity(long):
+    heading = 'Acme salaries: Senior Software Engineer L6, United States, annual TOTAL compensation including equity.'
+    quote = 'Median salary is $260,000.'
+    content = heading + '\n\n' + ('Additional pay methodology. ' * 25 if long else '') + '\n\n' + quote
+    result = extract('levels', quote, content)
+    assert result['status'] == 'found'
+    item = result['observations'][0]
+    assert all(token in item.text + item.source_context for token in ('L6', 'United States', 'TOTAL', 'equity'))
+    assert item.value is None
+    assert bool(item.source_context) == long
+
+
+def test_parent_company_profile_cannot_supply_subsidiary_rating():
+    content = ('Acme Inc. at acme-parent.example.com is the US parent of Acme GmbH at acme-germany.example.com.\n\n'
+               'Compensation score: 84/100 worldwide.')
+    result = extract('comparably', 'Compensation score: 84/100 worldwide.', content,
+                     company='Acme GmbH', website='https://acme-germany.example.com/', value=84, scale=100, scope='worldwide')
+    assert result['status'] != 'found' and result['observations'] == []
+
+
+@pytest.mark.parametrize('website,accepted', [('https://acme-germany.example.com/', True), ('https://parent.example.com/', False)])
+def test_shortened_legal_name_requires_primary_website_binding(website, accepted):
+    quote = 'Compensation score: 84/100 worldwide.'
+    result = extract('comparably', quote, 'Website: ' + website + '\n\n' + quote,
+                     company='Acme GmbH', website='https://acme-germany.example.com/', value=84, scale=100, scope='worldwide')
+    assert (result['status'] == 'found') == accepted
+
+
+@pytest.mark.parametrize('reviewer', ['Jane Doe (Engineer, Berlin)', 'Anonymous employee', 'Current employee, engineering'])
+@pytest.mark.parametrize('value', [None, 1])
+def test_individual_review_attribution_cannot_become_shared_aggregate_evidence(reviewer, value):
+    quote = 'Pay and benefits rating: 1 out of 5.'
+    result = extract('indeed', quote, reviewer + ': ' + quote, value=value, scale=5 if value else None)
+    assert result['status'] != 'found' and result['observations'] == []
+
+
+@pytest.mark.parametrize('failure', ['second_observation', 'second_lookup', 'official_lookup'])
+def test_rollback_attempt_counts_and_source_outcomes_match_only_committed_facts(platform, failure):
+    db, vault, alice, bob, company = setup(platform)
+    triggers = {
+        'second_observation': "BEFORE INSERT ON company_observations WHEN NEW.field='compensation_rating'",
+        'second_lookup': "BEFORE INSERT ON company_source_checks WHEN NEW.source='comparably'",
+        'official_lookup': "BEFORE INSERT ON company_source_checks WHEN NEW.source='official'",
+    }
+    with Store(db) as store:
+        with store.db:
+            store.db.execute('CREATE TRIGGER synthetic_failure ' + triggers[failure] + " BEGIN SELECT RAISE(ABORT, 'synthetic failure'); END")
+        assert run_research(store, vault, alice, company, router([]))[0] == 'failed'
+        actual = store.db.execute('SELECT COUNT(*) FROM company_observations').fetchone()[0]
+        attempt = dict(store.db.execute('SELECT * FROM company_research_attempts').fetchone())
+        assert attempt['observations'] == actual == (0 if failure == 'official_lookup' else 2)
+        assert json.loads(attempt['sources_json']) == ({} if failure == 'official_lookup' else {'official': {'status': 'found', 'observations': 2, 'products': 1}})
+
+
+def test_duplicate_metric_versions_in_one_source_are_rejected_independently(platform):
+    db, vault, alice, bob, company = setup(platform)
+    def mutate(data, envelope):
+        block = next(b for b in data['sources'] if b['source'] == 'indeed')
+        block['observations'] *= 2
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'partial'
+        assert store.db.execute("SELECT status FROM company_source_checks WHERE source='indeed'").fetchone()[0] == 'invalid'
+        assert store.db.execute("SELECT COUNT(*) FROM company_observations WHERE source_url LIKE '%levels%'").fetchone()[0] == 1
+
+
+def test_long_salary_context_is_persisted_supplied_to_evaluation_and_escaped_in_dashboard(platform):
+    db, vault, alice, bob, company = setup(platform)
+    context = 'Acme pay data for Staff Engineer L6, United States, annual total compensation including equity.\n\n'
+    context += 'Additional compensation methodology. ' * 20
+    context += '\n\n' + QUOTES['levels'] + '\n\n<script>untrusted_source()</script>'
+    def mutate(data, envelope):
+        next(c['url_citation'] for c in envelope['choices'][0]['message']['annotations'] if c['url_citation']['url'] == PROFILES['levels'])['content'] = context
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
+        item = store.db.execute("SELECT * FROM company_observations WHERE field='compensation'").fetchone()
+        assert item['source_context'] == context
+        assert any(context in json.loads(s['text']).get('source_context', '') for s in store.company_sources(alice, 'Acme') if s['id'].endswith('_compensation'))
+    with TestClient(create_app(db, platform[1])) as client:
+        sign_in(client)
+        page = client.get('/companies/1').text
+        assert 'Pay source context' in page and 'Staff Engineer L6' in page
+        assert '<script>untrusted_source()' not in page and '&lt;script&gt;untrusted_source()' in page

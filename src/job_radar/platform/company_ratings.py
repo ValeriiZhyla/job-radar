@@ -53,7 +53,7 @@ def name_forms(name):
     return {re.sub(r'[^\w]+', ' ', x).strip() for x in (name, simple)} - {''}
 
 
-def profile_url(value, source, company_name):
+def profile_url(value, source, company_name, exact=False):
     url = public_url(value)
     host = host_of(url)
     if not any(host == d or host.endswith('.' + d) for d in SOURCES[source]['domains']):
@@ -63,7 +63,8 @@ def profile_url(value, source, company_name):
                'levels': r'/companies/([^/]+)/salaries(?:/.*)?'}[source]
     match = re.fullmatch(pattern, path.rstrip('/'), re.I)
     canonical = lambda text: ''.join(c for c in text.casefold() if c.isalnum())
-    if not match or canonical(match[1]) not in {canonical(x) for x in name_forms(company_name)}:
+    names = {re.sub(r'[^\w]+', ' ', company_name.casefold()).strip()} if exact else name_forms(company_name)
+    if not match or canonical(match[1]) not in {canonical(x) for x in names}:
         raise ValueError
     return url
 
@@ -76,15 +77,35 @@ def contains(text, part):
     return bool(re.search(r'(?<!\w)' + re.escape(normalize(part)) + r'(?!\w)', normalize(text)))
 
 
-def identity_title(title, company_name):
+def identity_title(title, company_name, exact=False):
     # A body mentioning the company or a competitor is not a profile match.
     title = re.sub(r'^working at\s+', '', normalize(title))
+    names = {re.sub(r'[^\w]+', ' ', company_name.casefold()).strip()} if exact else name_forms(company_name)
     return any(re.match(re.escape(name) + r'(?:\s*[:|–-]|\s+(?:employee |company )?(?:reviews|ratings|culture|salaries|compensation|software|engineer|benefits)|$)',
-                        re.sub(r'[^\w:|–-]+', ' ', title)) for name in name_forms(company_name))
+                        re.sub(r'[^\w:|–-]+', ' ', title)) for name in names)
+
+
+def bound_identity(citation, source, company):
+    """Legal-name shortening needs an explicit primary website association."""
+    claimed = re.findall(r'(?:^|\n)\s*(?:official\s+)?website\s*:?\s*(?:https?://)?([a-z0-9.-]+\.[a-z]{2,})(?=[/:\s]|$)',
+                         citation['content'][:2000], re.I)
+    known = host_of(company['website']) if company['website'] else None
+    associated = lambda host: host.removeprefix('www.').casefold() == known or known and host.casefold().endswith('.' + known)
+    if known and claimed and not all(associated(h) for h in claimed):
+        return False
+    try:
+        full = bool(profile_url(citation['url'], source, company['source_name'], exact=True)
+                    and identity_title(citation['title'], company['source_name'], exact=True))
+    except (ValueError, TypeError, AttributeError):
+        full = False
+    relationship = re.search(r'\b(?:parent|subsidiar\w*|division|owned by)\b', citation['content'][:2000], re.I)
+    return bool(full and not relationship or known and claimed and all(associated(h) for h in claimed))
 
 
 def validated_observation(item, citation, source, company_name):
-    content = citation['content'][:12000]
+    content = citation['content'][:2000]
+    if item.source_context:
+        raise ValueError  # Context is attached by the adapter, never generated.
     # Publish the complete source clause, never a selected fragment hiding a
     # range/qualifier or a neighboring metric's denominator.
     clauses = re.split(r'(?<=[.!?])\s+|\n\s*\n|\[\.\.\.\]', content)
@@ -105,11 +126,25 @@ def validated_observation(item, citation, source, company_name):
         if (item.field != 'compensation' or item.source_kind != 'public_reporting'
                 or any(x is not None for x in (item.value, item.scale, item.review_count)) or item.unit
                 or not re.search(r'\b(?:salary|salaries|compensation|base|bonus|equity)\b', clause, re.I)
+                or not re.search(r'\b(?:median|average|ranges?)\b', clause, re.I)
                 or not re.search(r'(?:[$€£¥]|\b(?:USD|EUR|GBP|JPY|INR|CAD|AUD|CHF)\b)\s*\d|\d[\d,.]*\s*(?:USD|EUR|GBP|JPY|INR|CAD|AUD|CHF)\b', clause)):
             raise ValueError
+        # Keep preceding headings and following qualifiers even when the model
+        # selected only a salary sentence. Longer snippets remain an explicitly
+        # labeled context field; neither path fabricates numeric metadata.
+        if len(content.strip()) <= 600:
+            item.text = content.strip()
+        else:
+            item.source_context = content
         return item
     label = LABELS[source].get(item.field)
     if not label or item.source_kind != 'employee_reviews' or item.unit:
+        raise ValueError
+    names = '|'.join(re.escape(x) for x in name_forms(company_name))
+    prefix = r'(?:as of \d{4}-\d{2}-\d{2},?\s+)?(?:(?:' + names + r")(?:'s)?\s+)?"
+    # A metric inside an individual's review is not a profile aggregate, and
+    # expanding that review could disclose the reviewer's name or job details.
+    if not re.match(r'(?:#{1,6}\s*)?' + prefix + label + r'(?!\w)', normalize(clause), re.I):
         raise ValueError
     if item.value is None:
         aggregate = r'(?<!\w)' + label + r'\s*(?:rating|score|grade|:|\n|\d|[ABCDF][+-]?\b)'
@@ -130,13 +165,11 @@ def validated_observation(item, citation, source, company_name):
         counts = re.findall(r'\b(?:based on|from)\s+([1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I)
         if len(counts) != 1 or int(counts[0].replace(',', '')) != item.review_count:
             raise ValueError
-    names = '|'.join(re.escape(x) for x in name_forms(company_name))
     count = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
     suffix = r'(?:\s+stars?)?(?:,?\s*(?:based on|from)\s+' + count + r'\s+(?:employee\s+)?(?:reviews|ratings))?'
     if item.scope:
         suffix += r'(?:\s+(?:(?:in|for)\s+)?' + re.escape(item.scope) + r')?'
-    grammar = (r'(?:as of \d{4}-\d{2}-\d{2},?\s+)?(?:(?:' + names + r")(?:'s)?\s+)?"
-               + pattern + suffix + r'[.!]?')
+    grammar = prefix + pattern + suffix + r'[.!]?'
     if not re.fullmatch(grammar, normalize(clause), re.I):
         # A quoted qualifier, subgroup, historical comparison or bound must
         # not become a falsely precise current aggregate. Keep the original
@@ -168,6 +201,7 @@ def request_ratings(evaluator, company, sources):
                 'Each observation text must be a short complete verbatim source clause, at most 600 characters. '
                 'Scope must be empty or a verbatim substring; as_of must be null unless its exact ISO date occurs in the clause. '
                 'Review_count must be null unless explicitly based on/from N reviews in the same clause. '
+                'Always return source_context empty; the adapter preserves salary source context independently. '
                 'At most four observations per source; preserve disagreement across sources.',
         'company_name': company['source_name'], 'known_website': company['website'],
         'sources': {s: {'domains': SOURCES[s]['domains'], 'allowed_fields': list(LABELS.get(s, {'compensation': ''}))} for s in sources},
@@ -223,13 +257,20 @@ def request_ratings(evaluator, company, sources):
                     cited = profile_url(citation.get('url'), source, company['source_name'])
                 except (ValueError, TypeError, AttributeError):
                     continue
+                if not bound_identity(citation, source, company):
+                    continue
                 citations[cited] = citation
             if url not in citations:
                 raise ValueError
             accepted = []
+            seen = set()
             for item in block.observations:
                 if item.source_url not in citations:
                     raise ValueError
+                key = item.field, item.source_url, item.scope
+                if key in seen:
+                    raise ValueError
+                seen.add(key)
                 accepted.append(validated_observation(item, citations[item.source_url], source, company['source_name']))
             results[source] = {'status': 'found' if accepted else 'not_found', 'profile_url': url, 'observations': accepted}
         except (ValidationError, ValueError, TypeError, KeyError, AttributeError):

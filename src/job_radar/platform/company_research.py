@@ -58,6 +58,7 @@ def request_research(evaluator, company):
                 'Prefer a complete short source sentence such as Company has N employees worldwide; count validation uses the complete source clause. '
                 'For approximate counts/ranges use employee_range with value=null. Other observations must have value=null, scale=null, review_count=null, unit="". '
                 'Set source_kind to employer_claim for every observation. Set as_of only if its exact ISO date appears in the source, otherwise null. '
+                'Always return source_context empty. '
                 'Preserve metric units, scope and factual date; observation date is not the date a historical figure was true. '
                 'Keep each fact below 50 words. Description is one sentence. At most 8 facts and 3 products. Return no facts for ambiguous/not_found identity.',
         'company_name': company['source_name'], 'known_website': company['website'],
@@ -120,7 +121,7 @@ def request_research(evaluator, company):
                 if not any(re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', description) for term in supports):
                     raise ValueError
         for item in result.observations:
-            if item.field not in task['allowed_fields'] or item.source_kind != 'employer_claim' or item.field in RATINGS:
+            if item.field not in task['allowed_fields'] or item.source_kind != 'employer_claim' or item.field in RATINGS or item.source_context:
                 raise ValueError
             source = normalize(citations[item.source_url])
             text = normalize(item.text)
@@ -230,9 +231,10 @@ def enrich(store, evaluator, company, explicit=False):
                                   (company['id'], evaluator.user_id, evaluator.run_id, 'running', now())).lastrowid
     outcomes, observations, products = {}, 0, 0
 
-    def checkpoint(status='running', error=None):
+    def checkpoint(status='running', error=None, added_observations=0, added_products=0, stage_outcomes=None):
         store.db.execute('''UPDATE company_research_attempts SET status=?,ended_at=?,error=?,observations=?,products=?,sources_json=? WHERE id=?''',
-            (status, now() if status != 'running' else None, error, observations, products, json.dumps(outcomes), attempt))
+            (status, now() if status != 'running' else None, error, observations + added_observations,
+             products + added_products, json.dumps(outcomes | (stage_outcomes or {})), attempt))
 
     try:
         if official_due:
@@ -241,6 +243,8 @@ def enrich(store, evaluator, company, explicit=False):
                 result = request_research(evaluator, company)
             except JobAssessmentError:
                 result = None
+            added_observations = added_products = 0
+            published_company = dict(company)
             with store.db:
                 store.db.execute('BEGIN IMMEDIATE')
                 authorize_publication(store, evaluator, company, explicit)
@@ -260,35 +264,44 @@ def enrich(store, evaluator, company, explicit=False):
                         save_product(store, company['id'], None, item, transaction=False)
                     store.db.execute("UPDATE companies SET website=?,identity_status=CASE WHEN identity_status='confirmed' THEN identity_status ELSE 'matched' END,researched_at=?,research_version=?,updated_at=? WHERE id=?",
                                      (result.website, now(), RESEARCH_VERSION, now(), company['id']))
-                    company['website'] = result.website
-                    observations += len(result.observations)
-                    products += len(result.products)
-                save_check(store, company, 'official', status, company['website'] if status == 'found' else None,
+                    published_company['website'] = result.website
+                    added_observations = len(result.observations)
+                    added_products = len(result.products)
+                save_check(store, published_company, 'official', status, published_company['website'] if status == 'found' else None,
                            evaluator.settings.company_refresh_days if status == 'found' else 7)
-                outcomes['official'] = {'status': status, 'observations': observations, 'products': products}
-                checkpoint()
+                stage_outcomes = {'official': {'status': status, 'observations': added_observations, 'products': added_products}}
+                checkpoint(added_observations=added_observations, added_products=added_products, stage_outcomes=stage_outcomes)
+            # Update in-memory state only after commit. Rollback/finalization
+            # must never report observations or outcomes that did not persist.
+            company = published_company
+            observations += added_observations
+            products += added_products
+            outcomes.update(stage_outcomes)
         # Changes to source selection while queued/in flight cannot authorize
         # a newly enabled source or publish one the user has disabled.
         wanted = [s for s in wanted if s in store.settings(evaluator.user_id).company_research_sources]
         if wanted:
             authorize_publication(store, evaluator, company, explicit)
             results = company_ratings.request_ratings(evaluator, company, wanted)
+            added_observations, stage_outcomes = 0, {}
             with store.db:
                 store.db.execute('BEGIN IMMEDIATE')
                 authorize_publication(store, evaluator, company, explicit)
                 enabled = store.settings(evaluator.user_id).company_research_sources
                 for source, result in results.items():
                     if source not in enabled:
-                        outcomes[source] = {'status': 'disabled', 'observations': 0}
+                        stage_outcomes[source] = {'status': 'disabled', 'observations': 0}
                         continue
                     for item in result['observations']:
                         save_observation(store, company['id'], None, item, ttl=90, transaction=False)
                     count = len(result['observations'])
-                    observations += count
+                    added_observations += count
                     days = min(90, evaluator.settings.company_refresh_days) if result['status'] == 'found' else 7
                     save_check(store, company, source, result['status'], result['profile_url'], days)
-                    outcomes[source] = {'status': result['status'], 'observations': count}
-                checkpoint()
+                    stage_outcomes[source] = {'status': result['status'], 'observations': count}
+                checkpoint(added_observations=added_observations, stage_outcomes=stage_outcomes)
+            observations += added_observations
+            outcomes.update(stage_outcomes)
         issues = any(r['status'] in {'invalid', 'ambiguous'} for r in outcomes.values())
         status = ('partial' if observations or products else 'failed') if issues else 'complete'
         with store.db:

@@ -84,6 +84,7 @@ class Observation(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     field: str
     text: str = Field(min_length=10, max_length=600)
+    source_context: str = Field(default='', max_length=2000)
     value: float | None = Field(default=None, ge=0, le=1e12)
     scale: float | None = Field(default=None, gt=0, le=100)
     unit: str = Field(default='', max_length=40)
@@ -179,6 +180,8 @@ def evidence_sources(store, user_id, company_id, product_id=None):
         if item['stale']:
             continue
         details = {k: item[k] for k in ('field', 'text', 'value', 'scale', 'unit', 'review_count', 'scope', 'as_of', 'source_kind')}
+        if item['source_context']:
+            details['source_context'] = item['source_context']
         sources.append({'id': f"e{item['id']}_{item['field']}", 'text': json.dumps(details, ensure_ascii=False),
                         'source_url': item['source_url'], 'observed_at': item['observed_at'],
                         'kind': 'Public sourced observation' if item['public'] else 'Private sourced observation'})

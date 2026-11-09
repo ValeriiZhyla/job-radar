@@ -253,6 +253,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             page.get_by_role('button', name='Save company association', exact=True).click()
             assert page.get_by_label('Product for this vacancy', exact=True).input_value() != ''
             page.get_by_role('link', name='Acme · Company library').click()
+            page.wait_for_load_state('networkidle')
             page.set_viewport_size({'width': 390, 'height': 844})
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
             page.screenshot(path='/tmp/job-radar-browser-check/company-sources-mobile.png', full_page=True)
@@ -260,6 +261,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             page.get_by_label('Indeed · workplace reviews', exact=True).uncheck()
             page.get_by_label('Comparably · culture and leadership', exact=True).uncheck()
             page.get_by_role('button', name='Save connections & limits').click()
+            page.wait_for_load_state('networkidle')
             assert not page.get_by_label('Indeed · workplace reviews', exact=True).is_checked()
             assert page.get_by_label('Levels.fyi · compensation context', exact=True).is_checked()
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
