@@ -120,6 +120,10 @@ def bound_identity(citation, source, company):
         subject = normalize(re.sub(r'[^\w\s]+', ' ', claim[1]))
         if not re.match(re.escape(employer) + r'(?!\w)', subject):
             return False
+    declared = [normalize(re.sub(r'[^\w\s]+', ' ', name)) for name in re.findall(
+        r'^\s*(?:company(?: name)?|employer(?: name)?)\s*:\s*([^\n]+)', content, re.I | re.M)]
+    if declared and any(name not in name_forms(company['source_name']) for name in declared):
+        return False
     claimed = re.findall(r'(?:^|\n)\s*(?:official\s+)?website\s*:?\s*(?:https?://)?([a-z0-9.-]+\.[a-z]{2,})(?=[/:\s]|$)',
                          citation['content'][:2000], re.I)
     known = host_of(company['website']) if company['website'] else None
@@ -131,7 +135,9 @@ def bound_identity(citation, source, company):
                     and identity_title(citation['title'], company['source_name'], exact=True))
     except (ValueError, TypeError, AttributeError):
         full = False
-    return bool(full or known and claimed and all(associated(h) for h in claimed))
+    # Related legal entities often share a website. Shortened names require
+    # the full employer name in profile metadata as well as the known domain.
+    return bool(full or employer in declared and known and claimed and all(associated(h) for h in claimed))
 
 
 def aggregate_context_only(citation, observations, source, company):
@@ -285,7 +291,7 @@ def request_ratings(evaluator, company, sources):
                 'Missing results are normal; return an empty observations list. Never infer a low score or zero. '
                 'Do not bypass logins/paywalls or use other websites. Cite returned company profile URLs only. '
                 'Use aggregate profile metrics only, not individual review URLs/bodies, reviewer identities or personal data. '
-                'If a profile shortens the employer legal name, require an explicit primary Website association matching known_website; otherwise return ambiguous. '
+                'If a profile shortens the employer legal name, require its full Company name/Employer metadata and an explicit primary Website matching known_website; otherwise return ambiguous. '
                 'For every workplace metric, the same extract must include based on/from N reviews or ratings, N greater than zero, to establish aggregate provenance; otherwise return not_found. '
                 'Indeed workplace metrics retain scale 5. Comparably numeric culture, leadership, professional development and compensation scores retain scale 100. '
                 'Indeed job security & advancement is a combined metric, not a pure career-growth score. Preserve its label in the source text. '
@@ -348,6 +354,7 @@ def request_ratings(evaluator, company, sources):
                     continue
                 citation = annotation.get('url_citation')
                 if (not isinstance(citation, dict) or not isinstance(citation.get('content'), str)
+                        or len(citation['content']) > 2000
                         or not isinstance(citation.get('title'), str) or not identity_title(citation['title'], company['source_name'])):
                     continue
                 try:

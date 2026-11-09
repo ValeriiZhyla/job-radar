@@ -71,6 +71,28 @@ def test_migrations_and_backup_reopen(repo, row, tmp_path):
         assert {r[0] for r in restored.db.execute("SELECT version FROM schema_migrations")} == {"001_initial.sql", "002_dashboard.sql", "003_openrouter_only.sql", "004_run_results.sql", "005_telegram_commands.sql", "006_company_library.sql", "007_company_research_version.sql", "008_company_source_checks.sql", "009_company_source_context.sql"}
 
 
+def test_parallel_journal_initialization_and_migrations_preserve_existing_data(tmp_path):
+    import sqlite3
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    for trial in range(5):
+        path = tmp_path / f'concurrent-{trial}.sqlite3'
+        with sqlite3.connect(path) as db:
+            db.execute('CREATE TABLE preserved_marker (value TEXT)')
+            db.execute("INSERT INTO preserved_marker VALUES ('preserve existing data')")
+        barrier = threading.Barrier(8)
+        def start(_):
+            barrier.wait(timeout=10)
+            with Repository(path) as repo:
+                assert repo.db.execute('SELECT value FROM preserved_marker').fetchone()[0] == 'preserve existing data'
+                assert repo.db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+                assert repo.db.execute('SELECT COUNT(*) FROM schema_migrations').fetchone()[0] == 9
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(start, range(8)))
+        with Repository(path) as repo:
+            assert repo.db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
+
+
 def test_cli_reprocesses_changed_rules_without_api(repo, row, monkeypatch):
     from job_radar import cli
     identity, _ = repo.upsert(row, "S01")

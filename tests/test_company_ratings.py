@@ -384,9 +384,16 @@ def test_parent_company_profile_cannot_supply_subsidiary_rating():
 @pytest.mark.parametrize('website,accepted', [('https://acme-germany.example.com/', True), ('https://parent.example.com/', False)])
 def test_shortened_legal_name_requires_primary_website_binding(website, accepted):
     quote = 'Compensation score: 84/100, based on 250 ratings worldwide.'
-    result = extract('comparably', quote, 'Website: ' + website + '\n\n' + quote,
+    result = extract('comparably', quote, 'Employer: Acme GmbH\nWebsite: ' + website + '\n\n' + quote,
                      company='Acme GmbH', website='https://acme-germany.example.com/', value=84, scale=100, scope='worldwide')
     assert (result['status'] == 'found') == accepted
+
+
+def test_shared_website_alone_does_not_bind_a_shortened_legal_employer_name():
+    quote = 'Compensation score: 84/100, based on 250 ratings worldwide.'
+    result = extract('comparably', quote, 'Website: ' + OFFICIAL + '\n\n' + quote,
+                     company='Acme GmbH', value=84, scale=100, scope='worldwide')
+    assert result['status'] != 'found'
 
 
 @pytest.mark.parametrize('reviewer', ['Jane Doe (Engineer, Berlin)', 'Anonymous employee', 'Current employee, engineering'])
@@ -561,3 +568,12 @@ def test_foreign_employer_scope_cannot_be_published_as_a_geographic_or_team_scop
     quote = 'Compensation score: 20/100, based on 250 ratings for Acme Inc.'
     result = extract('comparably', quote, quote, value=20, scale=100, review_count=250, scope='Acme Inc')
     assert result['status'] != 'found'
+
+
+@pytest.mark.parametrize('source', ['comparably', 'levels'])
+def test_oversized_provider_excerpt_is_rejected_instead_of_losing_its_tail(source):
+    quote = 'Compensation score: 20/100, based on 250 ratings.' if source == 'comparably' else 'Median salary is USD 100,000.'
+    content = quote + '\n\n' + 'Acme\n' * 400 + 'This last qualifier changes the subject.'
+    assert len(content) > 2000
+    result = extract(source, quote, content, **({'value': 20, 'scale': 100} if source == 'comparably' else {}))
+    assert result['status'] != 'found' and not result['observations']

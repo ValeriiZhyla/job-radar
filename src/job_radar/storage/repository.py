@@ -1,5 +1,6 @@
 import json
 import sqlite3
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,9 +17,25 @@ class Repository:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, timeout=30)
         self.db.row_factory = sqlite3.Row
-        self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.migrate()
+        try:
+            self.db.execute("PRAGMA foreign_keys=ON")
+            # A DELETE -> WAL transition can return SQLITE_BUSY immediately
+            # when web and worker open a restored/legacy database together.
+            # Retry only this idempotent local setup, never external work.
+            deadline = time.monotonic() + 2
+            while True:
+                try:
+                    self.db.execute("PRAGMA journal_mode=WAL")
+                    break
+                except sqlite3.OperationalError as exc:
+                    code = getattr(exc, "sqlite_errorcode", 0) & 255
+                    if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(.02)
+            self.migrate()
+        except BaseException:
+            self.db.close()
+            raise
 
     def __enter__(self):
         return self
