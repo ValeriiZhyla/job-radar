@@ -268,7 +268,7 @@ def test_mid_request_changes_discard_pending_rating_results(platform, change):
 
 @pytest.mark.parametrize('source,text,field', [
     ('indeed', 'Overall rating\n\n3.7\n\nBased on 3 reviews', 'overall_rating'),
-    ('comparably', 'Overall Culture\nA grade\nBased on employee feedback', 'culture_rating'),
+    ('comparably', 'Overall Culture\nA grade\nBased on 250 employee ratings', 'culture_rating'),
 ])
 def test_unstructured_review_tables_and_letter_grades_remain_quoted_without_numeric_invention(platform, source, text, field):
     db, vault, alice, bob, company = setup(platform)
@@ -346,16 +346,16 @@ def test_qualified_metric_extracts_never_become_exact_current_aggregate_values(p
         assert fact is None or fact['text'] == quote and fact['value'] is None and fact['scale'] is None
 
 
-def extract(source, quote, content, company='Acme', website=OFFICIAL, **metadata):
+def extract(source, quote, content, company='Acme', website=OFFICIAL, profile=None, title=None, **metadata):
     from types import SimpleNamespace
     from job_radar.platform.models import Settings
-    url = PROFILES[source]
+    url = profile or PROFILES[source]
     observation = {'field': 'compensation' if source == 'levels' else 'compensation_rating', 'text': quote,
                    'source_url': url, 'source_kind': 'public_reporting' if source == 'levels' else 'employee_reviews', **metadata}
     envelope = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'sources': [
         {'source': source, 'status': 'found', 'profile_url': url, 'observations': [observation]}]}),
         'annotations': [{'type': 'url_citation', 'url_citation': {'url': url,
-            'title': 'Acme Salaries' if source == 'levels' else 'Acme Reviews', 'content': content}}]}}]}
+            'title': title or ('Acme Salaries' if source == 'levels' else 'Acme Reviews'), 'content': content}}]}}]}
     evaluator = SimpleNamespace(settings=Settings(), request=lambda *args: envelope)
     return company_ratings.request_ratings(evaluator, {'source_name': company, 'website': website}, [source])[source]
 
@@ -383,7 +383,7 @@ def test_parent_company_profile_cannot_supply_subsidiary_rating():
 
 @pytest.mark.parametrize('website,accepted', [('https://acme-germany.example.com/', True), ('https://parent.example.com/', False)])
 def test_shortened_legal_name_requires_primary_website_binding(website, accepted):
-    quote = 'Compensation score: 84/100 worldwide.'
+    quote = 'Compensation score: 84/100, based on 250 ratings worldwide.'
     result = extract('comparably', quote, 'Website: ' + website + '\n\n' + quote,
                      company='Acme GmbH', website='https://acme-germany.example.com/', value=84, scale=100, scope='worldwide')
     assert (result['status'] == 'found') == accepted
@@ -492,3 +492,31 @@ def test_table_escaping_cannot_remove_salary_qualifiers_from_actual_evaluation_p
         job = dict(store.db.execute('SELECT * FROM jobs').fetchone())
         passage = next(v for k, v in context(job, Settings(), sources)['passages'].items() if k.endswith('_compensation'))
         assert 'All amounts are TOTAL compensation including equity, United States only.' in passage
+
+
+@pytest.mark.parametrize('attribution', ['Individual review\nAuthor: Jane Doe', 'By Jane Doe — Software Engineer, Berlin',
+                                       'Individual employee review\nJane Doe — Engineer, Berlin'])
+def test_even_sampled_metrics_cannot_be_taken_from_individual_review_byline(attribution):
+    quote = 'Compensation score: 20/100, based on 250 ratings.'
+    result = extract('comparably', quote, attribution + '\n\n' + quote, value=20, scale=100)
+    assert result['status'] != 'found' and result['observations'] == []
+
+
+@pytest.mark.parametrize('conflict', ['Acme Inc. is the parent company of Acme GmbH. Ratings on this profile describe Acme Inc. only.',
+                                    'This profile covers Acme Inc., not Acme GmbH.'])
+@pytest.mark.parametrize('exact', [False, True])
+def test_matching_website_cannot_override_explicit_entity_conflicts(conflict, exact):
+    quote = 'Compensation score: 20/100, based on 250 ratings.'
+    content = 'Website: ' + OFFICIAL + '\n\n' + conflict + '\n\n' + quote
+    result = extract('comparably', quote, content, company='Acme GmbH', value=20, scale=100,
+                     profile='https://www.comparably.com/companies/acme-gmbh' if exact else None,
+                     title='Acme GmbH Reviews' if exact else None)
+    assert result['status'] != 'found' and result['observations'] == []
+
+
+@pytest.mark.parametrize('source', ['indeed', 'comparably'])
+@pytest.mark.parametrize('sample', ['', ', based on 0 ratings'])
+def test_unsampled_or_zero_sample_workplace_scores_are_not_aggregate_evidence(source, sample):
+    quote = ('Pay and benefits rating: 1 out of 5' if source == 'indeed' else 'Compensation score: 20/100') + sample + '.'
+    result = extract(source, quote, quote, value=1 if source == 'indeed' else 20, scale=5 if source == 'indeed' else 100)
+    assert result['status'] != 'found'

@@ -89,6 +89,22 @@ def identity_title(title, company_name, exact=False):
 
 def bound_identity(citation, source, company):
     """Legal-name shortening needs an explicit primary website association."""
+    content = citation['content'][:2000]
+    words = normalize(re.sub(r'[^\w\s]+', ' ', content))
+    employer = re.sub(r'[^\w]+', ' ', company['source_name'].casefold()).strip()
+    # Contradictions veto a matching title, slug or shared website. A bounded
+    # excerpt discussing related entities cannot safely establish whose score
+    # this is, so preserve the uncertainty instead of inheriting a group score.
+    if re.search(r'\b(?:parent|subsidiar\w*|division|owned by)\b', content, re.I):
+        return False
+    if re.search(r'\bnot\s+' + re.escape(employer) + r'(?!\w)', words):
+        return False
+    association = (r'\b(?:(?:this|the)\s+profile|(?:ratings|reviews|scores)\s+on\s+(?:this|the)\s+profile)'
+                   r'\s+(?:covers?|describes?|represents?|is for|are for|belongs? to|apply to)\s+(.{1,200})')
+    for claim in re.finditer(association, content, re.I):
+        subject = normalize(re.sub(r'[^\w\s]+', ' ', claim[1]))
+        if not re.match(re.escape(employer) + r'(?!\w)', subject):
+            return False
     claimed = re.findall(r'(?:^|\n)\s*(?:official\s+)?website\s*:?\s*(?:https?://)?([a-z0-9.-]+\.[a-z]{2,})(?=[/:\s]|$)',
                          citation['content'][:2000], re.I)
     known = host_of(company['website']) if company['website'] else None
@@ -100,8 +116,7 @@ def bound_identity(citation, source, company):
                     and identity_title(citation['title'], company['source_name'], exact=True))
     except (ValueError, TypeError, AttributeError):
         full = False
-    relationship = re.search(r'\b(?:parent|subsidiar\w*|division|owned by)\b', citation['content'][:2000], re.I)
-    return bool(full and not relationship or known and claimed and all(associated(h) for h in claimed))
+    return bool(full or known and claimed and all(associated(h) for h in claimed))
 
 
 def validated_observation(item, citation, source, company_name):
@@ -112,7 +127,8 @@ def validated_observation(item, citation, source, company_name):
         # Search snippets may begin inside an individual review even when the
         # URL names the company. Do not drop an attribution in another clause
         # or paragraph and reclassify its score as a company-wide aggregate.
-        attribution = (r'\b(?:review(?:ed)?\s+(?:by|from)|(?:current|former)[\s-]+employee|anonymous|reviewer)\b'
+        attribution = (r'\b(?:individual(?:\s+employee)?\s+review|review(?:ed)?\s+(?:by|from)|(?:current|former)[\s-]+employee|anonymous|reviewer)\b'
+                       r'|(?:^|\n)\s*(?:author\s*:|by\s+\S)'
                        r'|(?:^|\n|\.\s+)[^\n:()]{2,100}\([^\n()]{2,160}\)')
         if re.search(attribution, content, re.I):
             raise ValueError
@@ -157,9 +173,10 @@ def validated_observation(item, citation, source, company_name):
     if not re.match(r'(?:#{1,6}\s*)?' + prefix + label + r'(?!\w)', normalize(clause), re.I):
         raise ValueError
     count = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
-    if source == 'indeed' and not re.search(r'\b(?:based on|from)\s+' + count + r'\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I):
-        # Individual Indeed reviews use the same 1–5 category labels. Only a
-        # quoted sample of reviews/ratings establishes an aggregate here.
+    samples = re.findall(r'\b(?:based on|from)\s+(' + count + r')\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I)
+    if len(samples) != 1 or int(samples[0].replace(',', '')) < 1:
+        # Positive aggregate provenance, rather than an ever-growing list of
+        # author spellings, is required for every public workplace metric.
         raise ValueError
     scope = (r'(?:\s+' + re.escape(item.scope) + r')?' if item.scope.casefold() in {'worldwide', 'globally', 'global'}
              else r'(?:\s+(?:in|for)\s+' + re.escape(item.scope) + r')?' if item.scope else '')
@@ -211,7 +228,7 @@ def request_ratings(evaluator, company, sources):
                 'Do not bypass logins/paywalls or use other websites. Cite returned company profile URLs only. '
                 'Use aggregate profile metrics only, not individual review URLs/bodies, reviewer identities or personal data. '
                 'If a profile shortens the employer legal name, require an explicit primary Website association matching known_website; otherwise return ambiguous. '
-                'For Indeed, the same metric extract must include based on/from N reviews or ratings to establish aggregate provenance; otherwise return not_found. '
+                'For every workplace metric, the same extract must include based on/from N reviews or ratings, N greater than zero, to establish aggregate provenance; otherwise return not_found. '
                 'Indeed workplace metrics retain scale 5. Comparably numeric culture, leadership, professional development and compensation scores retain scale 100. '
                 'Indeed job security & advancement is a combined metric, not a pure career-growth score. Preserve its label in the source text. '
                 'Do not convert letter grades, ranks, percentages, eNPS or percentiles. Numeric metadata requires a labeled score with explicit /5 or /100 denominator. '
