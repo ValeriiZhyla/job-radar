@@ -12,24 +12,27 @@ from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
 from job_radar.storage.repository import now
 
 
-def exact_employee_count(text):
-    """Accept only one unqualified literal count; preserve other quotes as ranges."""
+def source_clauses(content):
+    # Keep decimal/thousands punctuation inside a clause. Exa excerpt breaks
+    # and paragraph boundaries cannot be used to splice a fabricated claim.
+    return [part.strip() for part in re.split(r'(?<=[.!?])\s+|\n\s*\n|\[\.\.\.\]', content) if part.strip()]
+
+
+def exact_employee_count(text, company_name):
+    """A small affirmative grammar, not a blacklist of possible qualifiers."""
     text = ' '.join(text.split()).casefold()
-    # Dates are not numeric ranges. Other separators/bounds remain ambiguous.
-    working = re.sub(r'\b\d{4}-\d{2}-\d{2}\b', '', text)
-    qualifiers = (r'\b(?:between|from|over|under|about|around|approximately|approx|roughly|circa|some|nearly|almost|'
-                  r'exceeding|estimated|estimate|more[ -]+than|less[ -]+than|fewer[ -]+than|at[ -]+least|at[ -]+most|'
-                  r'up[ -]+to|upwards[ -]+of|in[ -]+excess[ -]+of|minimum|maximum|über|unter|rund|etwa|ungefähr|'
-                  r'mindestens|höchstens|zwischen|bis[ -]+zu)\b')
-    if (re.search(qualifiers, working) or re.search(r'[<>~≈≥≤]\s*\d|\d\s*[+~≈]', working)
-            or re.search(r'\d\s*(?:[-–—/]|\bto\b|\band\b|\bor\b|\bbis\b)\s*\d', working)
-            or re.search(r'\bor\s+(?:less|fewer|more)\b', working)
-            or re.search(r'\d[.]\d|\d\s+\d', working)):
-        return None
-    employee = r'(?:employees|people|staff|team members|mitarbeitende|mitarbeiter(?:innen)?)'
+    name = ' '.join(company_name.split()).casefold()
+    simple = re.sub(r'\b(?:incorporated|inc|gmbh|limited|ltd|corporation|corp|plc|ag|se)\b[.,]?', '', name)
+    simple = ' '.join(simple.strip(' ,.-').split())
+    subjects = {x for x in (name, simple, 'we', 'our company', 'the company', 'wir', 'das unternehmen') if x}
     number = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
-    matches = re.findall(r'(?<![\w.,])(' + number + r')\s+' + employee + r'\b', text)
-    return int(matches[0].replace(',', '')) if len(matches) == 1 else None
+    employee = r'(?:employees|people|staff|team members|mitarbeitende|mitarbeiter(?:innen)?)'
+    pattern = (r'(?:as of \d{4}-\d{2}-\d{2},?\s+)?(?:' + '|'.join(re.escape(x) for x in sorted(subjects, key=len, reverse=True))
+               + r')\s+(?:has|have|employs|employ|reports|reported|hat|haben|beschäftigt|beschäftigen)\s+('
+               + number + r')\s+' + employee + r'(?:\s+(?:worldwide|globally|weltweit))?[.!]?')
+    match = re.fullmatch(pattern, text)
+    return int(match[1].replace(',', '')) if match else None
+
 
 def request_research(evaluator, company):
     _, inp, out = OPENROUTER_MODELS[evaluator.settings.company_research_model]
@@ -50,6 +53,7 @@ def request_research(evaluator, company):
                 'Product descriptions must include the product name. Product labels are classifications grounded in that description, not new facts. '
                 'Scope must be empty or a verbatim phrase from the observation text. '
                 'Only employee_count may have a numeric value: use a literal exact whole employee count and unit employees. '
+                'Prefer a complete short source sentence such as Company has N employees worldwide; count validation uses the complete source clause. '
                 'For approximate counts/ranges use employee_range with value=null. Other observations must have value=null, scale=null, review_count=null, unit="". '
                 'Set source_kind to employer_claim for every observation. Set as_of only if its exact ISO date appears in the source, otherwise null. '
                 'Preserve metric units, scope and factual date; observation date is not the date a historical figure was true. '
@@ -130,8 +134,16 @@ def request_research(evaluator, company):
                 raise ValueError
             if item.field != 'employee_count' and (item.value is not None or item.unit):
                 raise ValueError
+            if item.field in {'employee_count', 'employee_range'}:
+                clauses = source_clauses(citations[item.source_url])
+                containing = next((clause for clause in clauses if text in normalize(clause)), None)
+                if containing is None or len(containing) > 600:
+                    raise ValueError
+                # Never discard a qualifier before parsing or publication.
+                item.text = containing
+                text = normalize(item.text)
             if item.field == 'employee_count':
-                count = exact_employee_count(text)
+                count = exact_employee_count(text, company['source_name'])
                 if count is None:
                     # Never silently publish a range endpoint, decimal suffix
                     # or approximate figure as an exact shared headcount.

@@ -548,6 +548,11 @@ def test_legacy_freeform_notes_follow_the_users_employer_association(platform, p
     ('Acme has 1.200 employees worldwide.', 200, None),
     ('Acme reports 20.0 employees worldwide.', 0, None),
     ('Acme has 1 200 employees worldwide.', 200, None),
+    ("Acme has 1'200 employees worldwide.", 200, None),
+    ('Acme has 1’200 employees worldwide.', 200, None),
+    ('Acme has 200 employees or above worldwide.', 200, None),
+    ('Acme has as many as 200 employees worldwide.', 200, None),
+    ('Acme has 200 employees at peak capacity.', 200, None),
     ('Acme has 100–200 employees worldwide.', 200, None),
     ('Acme has 200+ employees worldwide.', 200, None),
     ('Acme has approximately 200 employees worldwide.', 200, None),
@@ -561,7 +566,7 @@ def test_shared_headcount_does_not_turn_bounds_or_separators_into_exact_values(p
     db, vault, alice, bob, company = prepare(platform)
     def mutate(data, envelope):
         item = data['observations'][1]
-        item.update(text=text, value=value)
+        item.update(text=text, value=value, scope='Worldwide' if 'worldwide' in text.casefold() else '')
         data['observations'] = [item]
         data['products'] = []
         envelope['choices'][0]['message']['annotations'][0]['url_citation']['content'] = text
@@ -572,3 +577,22 @@ def test_shared_headcount_does_not_turn_bounds_or_separators_into_exact_values(p
         assert fact['text'] == text
         assert fact['field'] == ('employee_range' if expected is None else 'employee_count')
         assert store.spending(alice) == .009
+
+
+@pytest.mark.parametrize('source,expected', [
+    ('Acme has fewer than 200 employees worldwide.', None),
+    ('Acme has between 100 and 200 employees worldwide.', None),
+    ('Acme has 200 employees worldwide.', 200),
+])
+def test_headcount_extract_cannot_hide_the_surrounding_source_bound(platform, source, expected):
+    db, vault, alice, bob, company = prepare(platform)
+    def mutate(data, envelope):
+        item = data['observations'][1]
+        item.update(text='200 employees worldwide.', value=200)
+        data['observations'], data['products'] = [item], []
+        envelope['choices'][0]['message']['annotations'][0]['url_citation']['content'] = source
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, lambda req: research_response(req, mutate))[0] == 'complete'
+        fact = store.db.execute('SELECT * FROM company_observations WHERE owner_id IS NULL').fetchone()
+        assert fact['value'] == expected
+        assert fact['text'] == source
