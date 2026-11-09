@@ -470,10 +470,12 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         if not url or not 10 <= len(text) <= 6000:
             raise HTTPException(400, "Add an HTTP(S) source link and 10–6000 characters of evidence.")
         with Store(db_path) as store, store.db:
-            row = store.db.execute("SELECT company FROM jobs WHERE id=?", (job_id,)).fetchone()
+            row = store.db.execute("SELECT id,company FROM jobs WHERE id=?", (job_id,)).fetchone()
             if not row:
                 raise HTTPException(404, "Vacancy not found")
-            store.db.execute("INSERT INTO company_evidence (user_id,company,text,source_url,observed_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id,company,source_url) DO UPDATE SET text=excluded.text,observed_at=excluded.observed_at", (user["id"], row[0], text, url, now()))
+            entity = companies.for_job(store, user["id"], dict(row))
+            name = entity["source_name"] if entity else row["company"]
+            store.db.execute("INSERT INTO company_evidence (user_id,company,text,source_url,observed_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id,company,source_url) DO UPDATE SET text=excluded.text,observed_at=excluded.observed_at", (user["id"], name, text, url, now()))
         return RedirectResponse(f"/jobs/{job_id}", 303)
 
     @app.post("/jobs/{job_id}/sources/{source_id}/delete")

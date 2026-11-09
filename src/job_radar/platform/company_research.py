@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from pydantic import ValidationError
 
-from job_radar.platform.companies import (RATINGS, RESTRICTED_DOMAINS, RESEARCH_VERSION, ResearchResult, fresh,
+from job_radar.platform.companies import (LABEL_SUPPORT, RATINGS, RESTRICTED_DOMAINS, RESEARCH_VERSION, ResearchResult, fresh,
     host_of, official_website, public_url, restricted, same_domain, save_observation, save_product)
 from job_radar.platform.evaluation import BudgetReached, JobAssessmentError, ProviderError
 from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
@@ -26,6 +26,11 @@ def request_research(evaluator, company):
                 'No speculative labels, culture judgments, ratings or reputation from brand familiarity. Do not invent headcount growth from one count. '
                 'Company employment policies never confirm employment eligibility for a particular vacancy. '
                 'Every observation and product must cite an official URL returned by the search; use null for unknown numeric fields. '
+                'Observation text and product description must each be a short verbatim contiguous excerpt from the returned source content, not a paraphrase. '
+                'Product descriptions must include the product name. Product labels are classifications grounded in that description, not new facts. '
+                'Scope must be empty or a verbatim phrase from the observation text. '
+                'Only employee_count may have a numeric value: use a literal exact whole employee count and unit employees. '
+                'For approximate counts/ranges use employee_range with value=null. Other observations must have value=null, scale=null, review_count=null, unit="". '
                 'Set source_kind to employer_claim for every observation. Set as_of only if its exact ISO date appears in the source, otherwise null. '
                 'Preserve metric units, scope and factual date; observation date is not the date a historical figure was true. '
                 'Keep each fact below 50 words. Description is one sentence. At most 8 facts and 3 products. Return no facts for ambiguous/not_found identity.',
@@ -51,6 +56,7 @@ def request_research(evaluator, company):
         if restricted(website) or company['website'] and host_of(website) != host_of(company['website']):
             raise ValueError
         citations = {}
+        identity_text = []
         for annotation in choice['message'].get('annotations', [])[:20]:
             if not isinstance(annotation, dict) or annotation.get('type') != 'url_citation':
                 continue
@@ -62,26 +68,56 @@ def request_research(evaluator, company):
             except ValueError:
                 continue
             if same_domain(url, website) and not restricted(url) and citation['content'].strip():
-                citations[url] = (str(citation.get('title', '')) + ' ' + citation['content'])[:10000]
+                citations[url] = citation['content'][:10000]
+                identity_text.append(str(citation.get('title', '')) + ' ' + citation['content'])
         # Citation excerpts are supplied by the search service, not copied from
         # the model's JSON. A generated URL alone is not research provenance.
         if not citations:
             raise ValueError
         words = [w for w in re.findall(r'[\w]+', company['source_name'].casefold()) if len(w) > 2 and w not in {'inc', 'gmbh', 'ltd', 'limited', 'corp', 'company', 'the'}]
-        combined = ' '.join(citations.values()).casefold()
+        combined = ' '.join(identity_text).casefold()
         if not company['website'] and (not words or not all(re.search(r'(?<!\w)' + re.escape(w) + r'(?!\w)', combined) for w in words)):
             raise ValueError
         for item in [*result.observations, *result.products]:
             if item.source_url not in citations:
                 raise ValueError
+        def normalize(text):
+            return ' '.join(text.split()).casefold()
+        for item in result.products:
+            source = normalize(citations[item.source_url])
+            description = normalize(item.description)
+            if description not in source or not re.search(r'(?<!\w)' + re.escape(normalize(item.name)) + r'(?!\w)', description):
+                raise ValueError
+            for label in item.labels:
+                supports = LABEL_SUPPORT.get(label, (label.replace('-', ' '),))
+                if not any(re.search(r'(?<!\w)' + re.escape(term) + r'(?!\w)', description) for term in supports):
+                    raise ValueError
         for item in result.observations:
             if item.field not in task['allowed_fields'] or item.source_kind != 'employer_claim' or item.field in RATINGS:
                 raise ValueError
+            source = normalize(citations[item.source_url])
+            text = normalize(item.text)
+            if text not in source or item.scale is not None or item.review_count is not None:
+                raise ValueError
+            if item.scope and normalize(item.scope) not in text:
+                raise ValueError
+            topics = {'engineering': ('engineering', 'architecture', 'testing', 'code review', 'reliability', 'software', 'entwicklung'),
+                      'career': ('career', 'mentoring', 'mentorship', 'training', 'learning', 'progression', 'promotion', 'karriere', 'weiterbildung'),
+                      'employee_count': ('employees', 'people', 'staff', 'team members', 'mitarbeiter', 'mitarbeitende'),
+                      'employee_range': ('employees', 'people', 'staff', 'team members', 'mitarbeiter', 'mitarbeitende')}
+            if item.field in topics and not any(term in text for term in topics[item.field]):
+                raise ValueError
+            if item.field != 'employee_count' and (item.value is not None or item.unit):
+                raise ValueError
             if item.value is not None:
-                numbers = re.findall(r'(?<![\w.])\d+(?:\.\d+)?(?![\w.])', citations[item.source_url].replace(',', ''))
-                if not any(float(number) == item.value for number in numbers):
+                number = str(int(item.value))
+                count_text = text.replace(',', '')
+                employee = r'(?:employees|people|staff|team members)'
+                if (item.unit != 'employees'
+                        or not re.search(r'(?<!\d)' + number + r'\s+' + employee + r'\b', count_text)
+                        or re.search(r'(?:over|about|approximately|more than|at least|up to|[~>])\s*' + number + r'\b', count_text)):
                     raise ValueError
-            if item.as_of and item.as_of.isoformat() not in citations[item.source_url]:
+            if item.as_of and item.as_of.isoformat() not in text:
                 raise ValueError
         return result.model_copy(update={'website': website})
     except (ValidationError, ValueError, TypeError, KeyError, AttributeError, IndexError):
@@ -106,13 +142,20 @@ def enrich(store, evaluator, company, explicit=False):
                                   (company['id'], evaluator.user_id, evaluator.run_id, 'running', now())).lastrowid
     try:
         result = request_research(evaluator, company)
-        active = store.db.execute('SELECT active FROM users WHERE id=?', (evaluator.user_id,)).fetchone()
-        run = store.db.execute('SELECT status FROM app_runs WHERE id=? AND user_id=?', (evaluator.run_id, evaluator.user_id)).fetchone()
-        if not active or not active[0] or not run or run[0] == 'cancel_requested':
-            with store.db:
-                store.db.execute("UPDATE company_research_attempts SET status='interrupted',ended_at=?,error='Research stopped; no public facts were published.' WHERE id=?", (now(), attempt))
-            return 'deferred'
         with store.db:
+            # Serialize the authorization/identity check with publication, so
+            # an administrator correction cannot be overwritten by old work.
+            store.db.execute('BEGIN IMMEDIATE')
+            active = store.db.execute('SELECT active FROM users WHERE id=?', (evaluator.user_id,)).fetchone()
+            run = store.db.execute('SELECT status FROM app_runs WHERE id=? AND user_id=?', (evaluator.run_id, evaluator.user_id)).fetchone()
+            current = store.db.execute('SELECT website FROM companies WHERE id=?', (company['id'],)).fetchone()
+            stopped = not active or not active[0] or not run or run[0] not in {'queued', 'running'}
+            changed = not current or current['website'] != company['website']
+            disabled = not explicit and not store.settings(evaluator.user_id).company_research_enabled
+            if stopped or changed or disabled:
+                error = 'Company identity changed during research; no facts were published.' if changed else 'Research stopped or disabled; no public facts were published.'
+                store.db.execute("UPDATE company_research_attempts SET status='interrupted',ended_at=?,error=? WHERE id=?", (now(), error, attempt))
+                return 'deferred'
             if result.identity == 'matched':
                 # An expired fact not returned by this bounded refresh remains
                 # historical, rather than repeatedly triggering paid research.

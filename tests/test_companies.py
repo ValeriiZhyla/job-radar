@@ -35,10 +35,10 @@ def research_response(request, mutate=None, cost=.009):
             'observations': [observation().model_dump(mode='json'), {'field': 'employee_count', 'text': 'Acme reports 200 employees worldwide.',
                 'value': 200, 'scale': None, 'unit': 'employees', 'review_count': None, 'scope': 'Worldwide',
                 'as_of': None, 'source_url': SOURCE, 'source_kind': 'employer_claim'}],
-            'products': [{'name': 'Acme Cloud', 'description': 'Infrastructure observability for engineering teams.', 'labels': ['developer-tools', 'B2B'], 'source_url': SOURCE}]}
+            'products': [{'name': 'Acme Cloud', 'description': 'Acme Cloud provides infrastructure observability for engineering teams.', 'labels': ['developer-tools', 'B2B'], 'source_url': SOURCE}]}
     envelope = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps(data), 'annotations': [
         {'type': 'url_citation', 'url_citation': {'url': SOURCE, 'title': 'About Acme',
-            'content': 'Acme has 200 employees worldwide, publishes an engineering framework and career ladder, and builds Acme Cloud infrastructure observability for engineering teams.'}}]}}],
+            'content': 'Acme reports 200 employees worldwide. Acme publishes an engineering framework and technical career ladder. Acme Cloud provides infrastructure observability for engineering teams.'}}]}}],
         'usage': {'prompt_tokens': 1500, 'completion_tokens': 500, 'cost': cost}}
     if mutate:
         mutate(data, envelope)
@@ -107,7 +107,7 @@ def test_public_research_reused_but_cost_and_history_are_owned(platform):
         assert 'fake-company-token' not in text
 
 
-@pytest.mark.parametrize('fault', ['missing_annotations', 'invented_url', 'third_party', 'restricted', 'missing_excerpt', 'wrong_identity', 'invented_number', 'numeric_substring', 'invented_date', 'workplace_rating', 'invalid_json', 'refusal', 'length'])
+@pytest.mark.parametrize('fault', ['missing_annotations', 'invented_url', 'third_party', 'restricted', 'missing_excerpt', 'wrong_identity', 'invented_number', 'numeric_substring', 'invented_date', 'text_number_null', 'text_date', 'qualitative_claim', 'product_name', 'product_description', 'product_label', 'metadata_unit', 'workplace_rating', 'invalid_json', 'refusal', 'length'])
 def test_untrusted_research_is_rejected_without_losing_reported_cost(platform, fault):
     db, vault, alice, bob, company = prepare(platform)
     def mutate(data, envelope):
@@ -121,6 +121,13 @@ def test_untrusted_research_is_rejected_without_losing_reported_cost(platform, f
         if fault == 'invented_number': data['observations'][1]['value'] = 999
         if fault == 'numeric_substring': message['annotations'][0]['url_citation']['content'] = message['annotations'][0]['url_citation']['content'].replace('200', '2000')
         if fault == 'invented_date': data['observations'][1]['as_of'] = '2020-01-01'
+        if fault == 'text_number_null': data['observations'][1].update(text='Acme has 99999 employees around the world.', value=None)
+        if fault == 'text_date': data['observations'][0]['text'] = 'Acme introduced mentoring on 1994-01-01.'
+        if fault == 'qualitative_claim': data['observations'][0]['text'] = 'Acme is universally regarded as an outstanding engineering employer.'
+        if fault == 'product_name': data['products'][0]['name'] = 'Medical Robotics System'
+        if fault == 'product_description': data['products'][0]['description'] = 'Autonomous medical robots for complex surgery.'
+        if fault == 'product_label': data['products'][0]['labels'] = ['medical-robotics']
+        if fault == 'metadata_unit': data['observations'][1]['unit'] = 'USD'
         if fault == 'workplace_rating': data['observations'][0].update(field='overall_rating', value=4, scale=5)
         if fault == 'invalid_json': data['products'] = True
         if fault == 'refusal': message['refusal'] = 'untrusted secret-like upstream content'
@@ -481,3 +488,55 @@ def test_custom_company_criteria_can_use_library_evidence():
     result = validated(Assessment(findings=[Finding(criterion_id='company_balance', value=8, evidence=['ce1_balance_rating'])]), settings,
                        {'p0': '{}', 'ce1_balance_rating': 'Employee reviews: work-life balance 4.1/5, Germany, 123 reviews.'})
     assert result.findings[0].value == 8
+
+
+def test_in_flight_research_cannot_overwrite_administrator_identity_correction(platform):
+    db, vault, alice, bob, company = prepare(platform)
+    with TestClient(create_app(db, platform[1])) as client:
+        csrf = sign_in(client)
+        assert client.post('/companies/1/identity', data={'csrf': csrf, 'website': OFFICIAL}).status_code == 200
+        def transport(request):
+            assert client.post('/companies/1/identity', data={'csrf': csrf, 'website': 'https://corrected.example.com/'}).status_code == 200
+            return research_response(request)
+        with Store(db) as store:
+            assert run_research(store, vault, alice, company, transport)[0] == 'partial'
+            current = store.db.execute('SELECT * FROM companies WHERE id=1').fetchone()
+            assert current['website'] == 'https://corrected.example.com/' and current['identity_status'] == 'confirmed'
+            assert not store.db.execute('SELECT 1 FROM company_observations WHERE owner_id IS NULL AND active=1').fetchone()
+            assert store.spending(alice) == .009
+            assert store.db.execute('SELECT status FROM company_research_attempts').fetchone()[0] == 'interrupted'
+
+
+def test_disabling_auto_research_during_request_discards_facts_but_allows_explicit_research(platform):
+    db, vault, alice, bob, company = prepare(platform, screening='llm', company_research_enabled=True)
+    with Store(db) as store:
+        def transport(request):
+            if 'tools' in json.loads(request.content):
+                store.save_settings(alice, store.settings(alice).model_copy(update={'company_research_enabled': False}))
+                return research_response(request)
+            return reply(request)
+        store.enqueue(alice, 'evaluate')
+        with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+            assert execute_run(store, vault, store.claim(), client=client) == 'complete'
+        assert not store.db.execute('SELECT 1 FROM company_observations WHERE owner_id IS NULL').fetchone()
+        assert store.db.execute('SELECT status FROM company_research_attempts').fetchone()[0] == 'interrupted'
+        assert store.spending(alice) > .009  # Research charge and the allowed job assessment.
+        assert run_research(store, vault, alice, company, research_response)[0] == 'complete'
+        assert store.settings(alice).company_research_enabled is False
+        assert store.db.execute('SELECT 1 FROM company_observations WHERE owner_id IS NULL').fetchone()
+
+
+def test_legacy_freeform_notes_follow_the_users_employer_association(platform, payload):
+    db, key, alice, bob = platform
+    with Store(db) as store:
+        data = payload | {'public_slug': 'client-role', 'company': 'ClientCo'}
+        store.upsert(normalize(WireJob.model_validate(data), data), 'S01')
+        store.db.commit()
+    with TestClient(create_app(db, key)) as client:
+        csrf = sign_in(client)
+        assert client.post('/jobs/1/company', data={'csrf': csrf, 'company_id': 2}).status_code == 200
+        assert client.post('/jobs/1/sources', data={'csrf': csrf, 'url': 'https://client.example.com/careers', 'text': 'The client publishes an engineering career framework.'}).status_code == 200
+    with Store(db) as store:
+        assert store.db.execute('SELECT company FROM company_evidence WHERE user_id=?', (alice,)).fetchone()[0] == 'ClientCo'
+        assert any('client publishes' in s['text'] for s in store.company_sources(alice, 'Acme', 1))
+        assert not any('client publishes' in s['text'] for s in store.company_sources(bob, 'Acme', 1))

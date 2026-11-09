@@ -13,6 +13,15 @@ from job_radar.platform.telegram import http_url
 from job_radar.storage.repository import now
 
 RESEARCH_VERSION = '1.0.0'
+LABEL_SUPPORT = {
+    'developer-tools': ('developer', 'engineering teams', 'observability', 'sdk', 'programming'),
+    'b2b': ('b2b', 'businesses', 'enterprise', 'organizations', 'engineering teams', 'companies'),
+    'b2c': ('b2c', 'consumers', 'consumer'),
+    'infrastructure': ('infrastructure', 'kubernetes'),
+    'observability': ('observability', 'monitoring'),
+    'fintech': ('fintech', 'financial technology', 'payments', 'banking'),
+    'saas': ('saas', 'software as a service'),
+}
 FIELDS = {
     'description': 'What the company builds', 'business_model': 'Business model',
     'employee_count': 'Employee count', 'employee_range': 'Employee range',
