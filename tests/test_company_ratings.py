@@ -520,3 +520,44 @@ def test_unsampled_or_zero_sample_workplace_scores_are_not_aggregate_evidence(so
     quote = ('Pay and benefits rating: 1 out of 5' if source == 'indeed' else 'Compensation score: 20/100') + sample + '.'
     result = extract(source, quote, quote, value=1 if source == 'indeed' else 20, scale=5 if source == 'indeed' else 100)
     assert result['status'] != 'found'
+
+
+@pytest.mark.parametrize('prose', [
+    'Ratings apply to Acme Inc., not to Acme GmbH.',
+    'Acme GmbH is an affiliate of Acme Inc. These ratings cover Acme Inc.',
+    'Acme GmbH is part of the Acme Group. These ratings cover the group.',
+    'Company name: Acme Inc.\nThe listed website is shared with Acme GmbH.',
+    'Acme Inc. is the holding company for Acme GmbH. These ratings cover Acme Inc.',
+    'Acme GmbH is a sister company of Acme Inc. These ratings cover Acme Inc.',
+    'Employee review\nWritten by Jane Doe — Software Engineer, Berlin',
+    'Employee review\nJane Doe — Software Engineer, Berlin',
+    'Review written by Jane Doe\nSoftware Engineer, Berlin',
+    'Author\nJane Doe\nSoftware Engineer, Berlin',
+    'Historical data for another employer follows.',
+    'The following score concerns a competitor.',
+])
+def test_unmodeled_citation_prose_cannot_qualify_a_shared_metric(prose):
+    quote = 'Compensation score: 20/100, based on 250 ratings.'
+    result = extract('comparably', quote, 'Website: ' + OFFICIAL + '\n\n' + prose + '\n\n' + quote,
+                     company='Acme GmbH', profile='https://www.comparably.com/companies/acme-gmbh',
+                     title='Acme GmbH Reviews', value=20, scale=100, review_count=250)
+    assert result['status'] != 'found' and not result['observations']
+
+
+def test_normal_uninterpretable_review_context_completes_as_no_usable_evidence(platform):
+    db, vault, alice, bob, company = setup(platform)
+    def mutate(data, envelope):
+        for citation in envelope['choices'][0]['message']['annotations']:
+            if 'levels.fyi' not in citation['url_citation']['url']:
+                citation['url_citation']['content'] = 'Additional context cannot be interpreted safely.\n\n' + citation['url_citation']['content']
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
+        assert store.db.execute("SELECT COUNT(*) FROM company_source_checks WHERE source IN ('indeed','comparably') AND status='not_found'").fetchone()[0] == 2
+        assert not any('ratings' in s['text'] or 'reviews' in s['text'] for s in store.company_sources(bob, 'Acme'))
+        assert run_research(store, vault, alice, company, lambda r: pytest.fail('unusable context repeated before cache expiry'))[0] == 'complete'
+
+
+def test_foreign_employer_scope_cannot_be_published_as_a_geographic_or_team_scope():
+    quote = 'Compensation score: 20/100, based on 250 ratings for Acme Inc.'
+    result = extract('comparably', quote, quote, value=20, scale=100, review_count=250, scope='Acme Inc')
+    assert result['status'] != 'found'

@@ -32,6 +32,21 @@ LABELS = {
 STATUS_TEXT = {'found': 'Evidence found', 'not_found': 'No usable evidence found',
                'unavailable': 'Source unavailable', 'ambiguous': 'Company identity unclear',
                'invalid': 'Evidence could not be validated', 'not_checked': 'Not checked'}
+# Automatic public scopes are geographic/functional labels, not arbitrary
+# employer or reviewer names. Private observations retain unrestricted scopes.
+SCOPE_WORDS = set(('worldwide globally global remote europe european union north south east west central america asia pacific '
+    'africa middle eastern australia austria belgium brazil bulgaria canada china colombia croatia czech republic czechia '
+    'denmark egypt estonia finland france germany greece hong kong hungary india indonesia ireland israel italy japan '
+    'latvia lithuania luxembourg malaysia malta mexico netherlands new zealand nigeria norway pakistan philippines poland '
+    'portugal romania saudi arabia serbia singapore slovakia slovenia korea spain sweden switzerland taiwan thailand turkey '
+    'türkiye ukraine united arab emirates kingdom states vietnam argentina chile peru kenya us usa uk eu emea apac dach '
+    'berlin munich hamburg london paris amsterdam york san francisco zurich stockholm dublin '
+    'engineering software product sales marketing design operations finance legal hr human resources it customer support '
+    'executive leadership management department team employees staff all and in for last months years').split())
+
+
+class UnusableEvidence(ValueError):
+    """A source claim is real but its scope cannot be safely interpreted."""
 
 
 class SourceResult(BaseModel):
@@ -119,6 +134,47 @@ def bound_identity(citation, source, company):
     return bool(full or known and claimed and all(associated(h) for h in claimed))
 
 
+def aggregate_context_only(citation, observations, source, company):
+    """Unknown surrounding prose cannot silently change a metric's subject.
+
+    A search excerpt is not a DOM/API aggregate record. Accept only aggregate
+    blocks plus a small vocabulary of identity metadata; never discard a free
+    paragraph because an attribution/conflicting employer used unfamiliar words.
+    """
+    remaining = citation['content'][:2000]
+    for item in observations:
+        quote = r'\s+'.join(re.escape(word) for word in item.text.split())
+        remaining = re.sub(r'(?<!\w)' + quote + r'(?!\w)', '', remaining, flags=re.I)
+    names = name_forms(company['source_name'])
+    headings = {'company reviews', 'employee reviews', 'company ratings', 'ratings', 'reviews',
+                'detailed ratings', SOURCES[source]['name'].casefold()}
+    headings |= names
+    headings |= {f'{name} {suffix}' for name in names for suffix in ('reviews', 'ratings', 'culture')}
+    headings |= {f'working at {name}' for name in names}
+    for raw in remaining.splitlines():
+        line = raw.strip().strip('#*| ').strip()
+        if not line or line == '[...]' or re.fullmatch(r'[-=_\s]+', line):
+            continue
+        if normalize(line) in headings:
+            continue
+        named = re.fullmatch(r'(?:company(?: name)?|employer(?: name)?)\s*:\s*(.+)', line, re.I)
+        if named and normalize(re.sub(r'[^\w\s]+', ' ', named[1])) in names:
+            continue
+        website = re.fullmatch(r'(?:official\s+)?website\s*:?\s*(\S+)', line, re.I)
+        if website and company['website']:
+            try:
+                url = website[1] if '://' in website[1] else 'https://' + website[1]
+                if host_of(public_url(url)) == host_of(company['website']):
+                    continue
+            except (ValueError, TypeError, AttributeError):
+                pass
+        # Dates, locations, prose, reviewer names and entity descriptions may
+        # qualify the selected figure. Without a typed complete aggregate block
+        # their meaning is uncertain, so this source has no usable evidence.
+        return False
+    return True
+
+
 def validated_observation(item, citation, source, company_name):
     content = citation['content'][:2000]
     if item.source_context:
@@ -163,6 +219,8 @@ def validated_observation(item, citation, source, company_name):
         else:
             item.source_context = content
         return item
+    if any(word not in SCOPE_WORDS and not word.isdigit() for word in re.findall(r'\w+', item.scope.casefold())):
+        raise UnusableEvidence
     label = LABELS[source].get(item.field)
     if not label or item.source_kind != 'employee_reviews' or item.unit:
         raise ValueError
@@ -241,7 +299,7 @@ def request_ratings(evaluator, company, sources):
                 'Scope must be empty or a verbatim substring; as_of must be null unless its exact ISO date occurs in the clause. '
                 'Review_count must be null unless explicitly based on/from N reviews in the same clause. '
                 'Always return source_context empty; the adapter preserves salary source context independently. '
-                'At most four observations per source; preserve disagreement across sources.',
+                'For workplace sources, use only excerpts consisting of the aggregate blocks and recognizable company-name/Website metadata. Unknown surrounding prose means not_found, never discard it to isolate a score. At most six observations per source; preserve disagreement across sources.',
         'company_name': company['source_name'], 'known_website': company['website'],
         'sources': {s: {'domains': SOURCES[s]['domains'], 'allowed_fields': list(LABELS.get(s, {'compensation': ''}))} for s in sources},
         'today': datetime.now(UTC).date().isoformat(), 'version': VERSION,
@@ -310,7 +368,17 @@ def request_ratings(evaluator, company, sources):
                 if key in seen:
                     raise ValueError
                 seen.add(key)
-                accepted.append(validated_observation(item, citations[item.source_url], source, company['source_name']))
+                try:
+                    accepted.append(validated_observation(item, citations[item.source_url], source, company['source_name']))
+                except UnusableEvidence:
+                    continue
+            if source != 'levels':
+                # Validate the COMPLETE returned context for every cited review
+                # block. Sample counts alone do not make an employee quotation
+                # or another entity's rating an employer-profile aggregate.
+                approved = {url for url in {item.source_url for item in accepted}
+                            if aggregate_context_only(citations[url], [item for item in accepted if item.source_url == url], source, company)}
+                accepted = [item for item in accepted if item.source_url in approved]
             results[source] = {'status': 'found' if accepted else 'not_found', 'profile_url': url, 'observations': accepted}
         except (ValidationError, ValueError, TypeError, KeyError, AttributeError):
             # An invalid/missing source must not discard another source's
