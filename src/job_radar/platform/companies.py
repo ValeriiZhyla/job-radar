@@ -31,12 +31,14 @@ FIELDS = {
     'overall_rating': 'Overall workplace rating', 'career_rating': 'Career opportunities rating',
     'management_rating': 'Management rating', 'balance_rating': 'Work-life balance rating',
     'compensation_rating': 'Compensation rating', 'recommendation_rate': 'Recommendation rate',
+    'culture_rating': 'Workplace culture rating',
 }
-RATINGS = {'overall_rating', 'career_rating', 'management_rating', 'balance_rating', 'compensation_rating'}
+RATINGS = {'overall_rating', 'career_rating', 'management_rating', 'balance_rating', 'compensation_rating', 'culture_rating'}
 COMPANY_SUPPORT = {'company_engineering': {'engineering'}, 'company_career': {'career', 'career_rating', 'prestige'},
                    'company_compensation': {'compensation', 'compensation_rating'}, 'company_prestige': {'prestige'}}
 RESTRICTED_DOMAINS = ('kununu.com', 'glassdoor.com', 'glassdoor.de', 'glassdoor.co.uk', 'glassdoor.fr',
-                      'glassdoor.at', 'glassdoor.ca', 'linkedin.com', 'opencorporates.com')
+                      'glassdoor.at', 'glassdoor.ca', 'linkedin.com', 'opencorporates.com',
+                      'indeed.com', 'indeed.de', 'indeed.co.uk', 'comparably.com', 'levels.fyi')
 
 
 def public_url(value):
@@ -100,8 +102,10 @@ class Observation(BaseModel):
             raise ValueError('Evidence date cannot be in the future.')
         if self.value is not None and self.scale is not None and self.value > self.scale:
             raise ValueError('A rating cannot exceed its original scale.')
-        if self.field in RATINGS and self.value is not None and (self.scale != 5 or self.value < 1):
-            raise ValueError('Store workplace ratings on their original 1–5 scale.')
+        if self.field in RATINGS and self.value is not None:
+            comparably = same_domain(self.source_url, 'https://comparably.com/')
+            if self.scale not in ({5, 100} if comparably else {5}) or self.scale == 5 and self.value < 1:
+                raise ValueError('Keep the original rating scale: 1–5, or Comparably scores out of 100.')
         if self.field == 'recommendation_rate' and self.value is not None and self.scale != 100:
             raise ValueError('Store recommendation rates on a 0–100 scale.')
         if self.field == 'employee_count' and self.value is not None and (self.value != int(self.value) or self.scale is not None):
