@@ -388,7 +388,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 elif binding and binding["last_poll"] and time.time()-binding["last_poll"] < 90:
                     command_status = "Listening · /run /links /history /help"
                 else:
-                    command_status = "Waiting for the worker listener"
+                    command_status = "Waiting for the web listener"
         return render(request, "connections.html", settings=settings, credentials=credentials, command_status=command_status, openrouter_models=OPENROUTER_MODELS, openrouter_jev_models=OPENROUTER_JEV_MODELS, unavailable_text_models=UNAVAILABLE_TEXT_MODELS)
 
     @app.post("/connections/credentials/{kind}")

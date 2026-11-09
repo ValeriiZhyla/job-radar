@@ -1,15 +1,17 @@
 """Private Telegram commands with durable offsets, deduplication and reply intents.
 
-One listener belongs to the exclusive worker. It uses a separate SQLite connection
+One listener belongs to the web entrypoint under an exclusive database lock. It uses a separate SQLite connection
 in its own thread; the async loop polls each distinct bot once, including shared
 account bots. Credentials never leave the encrypted secret store or API headers/URL.
 """
 import asyncio
+import fcntl
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from html import escape
 import json
 import os
+from pathlib import Path
 import re
 import threading
 import time
@@ -273,7 +275,7 @@ async def listen_until_stopped(db_path, key_path, stopping):
 
 
 @contextmanager
-def command_listener(db_path, key_path, enabled=True):
+def listener_thread(db_path, key_path):
     stopping = threading.Event()
     def runner():
         while not stopping.is_set():
@@ -283,13 +285,24 @@ def command_listener(db_path, key_path, enabled=True):
                 # Never log third-party exception text: bot URLs contain tokens.
                 stopping.wait(5)
     thread = threading.Thread(target=runner, name="telegram-commands", daemon=True)
-    if enabled:
-        thread.start()
+    thread.start()
     try:
         yield
     finally:
         stopping.set()
-        if enabled:
-            thread.join(timeout=15)
-            if thread.is_alive():
-                raise RuntimeError("Telegram listener failed to stop with its worker")
+        # SQLite can be inside a synchronous busy wait when cancellation is
+        # requested. Keep the listener lock until that connection has closed.
+        thread.join()
+
+
+@contextmanager
+def command_listener(db_path, key_path):
+    """The serving process drains commands before deployment checks active work."""
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    with open(str(db_path) + ".telegram.lock", "a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("A Telegram listener already owns this database") from None
+        with listener_thread(db_path, key_path):
+            yield

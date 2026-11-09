@@ -4,7 +4,6 @@ import signal
 import time
 from pathlib import Path
 
-from job_radar.platform.bot import command_listener
 from job_radar.platform.security import Vault
 from job_radar.platform.service import execute_run
 from job_radar.platform.store import Store
@@ -35,16 +34,15 @@ def worker(db_path, key_path, search_config="config/searches.yaml", once=False):
             with store.db:
                 store.db.execute("UPDATE app_runs SET status='interrupted',ended_at=?,error='Worker restarted; completed assessments and cost reservations were retained.' WHERE status IN ('running','cancel_requested')", (now(),))
                 store.db.execute("UPDATE deliveries SET status='uncertain',updated_at=? WHERE status='sending'", (now(),))
-            with command_listener(db_path, key_path, enabled=not once):
-                while not stopping:
-                    with store.db:
-                        store.db.execute("INSERT INTO worker_state VALUES (1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (time.time(),))
-                    run = store.claim()
-                    if run:
-                        execute_run(store, vault, run, search_config)
-                    elif once:
-                        return
-                    else:
-                        time.sleep(2)
-                    if once:
-                        return
+            while not stopping:
+                with store.db:
+                    store.db.execute("INSERT INTO worker_state VALUES (1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (time.time(),))
+                run = store.claim()
+                if run:
+                    execute_run(store, vault, run, search_config)
+                elif once:
+                    return
+                else:
+                    time.sleep(2)
+                if once:
+                    return

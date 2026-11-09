@@ -30,7 +30,7 @@
 | [0011](0011-openrouter-only.md) | OpenRouter as the sole AI provider | Accepted |
 | [0012](0012-verified-assessments-and-stage-caches.md) | Verified assessments, evidence gates and independent stage caches | Accepted |
 | [0013](0013-formatted-digests-and-run-snapshots.md) | Formatted digests, run snapshots and checkpointed delivery | Accepted |
-| [0014](0014-private-telegram-commands.md) | Private Telegram commands in the durable worker | Accepted |
+| [0014](0014-private-telegram-commands.md) | Private Telegram commands with durable polling | Accepted |
 
 Decision records document the existing MVP architecture. Their dates are the dates the decisions were recorded. Use the next unused four-digit ID and a short kebab-case filename for a new decision. Include status, date, context, decision and consequences. Link superseding records in both directions and update this index.
 

@@ -364,7 +364,7 @@ def test_command_settings_are_account_owned_and_links_survive_login(platform):
     with TestClient(create_app(db, key)) as client:
         csrf = sign_in(client)
         response = client.post("/connections", data={"csrf": csrf, "screening": "rules", "telegram_chat": "-999", "telegram_command_user": "123", "telegram_commands_enabled": "on"})
-        assert response.status_code == 200 and "Waiting for the worker listener" in response.text
+        assert response.status_code == 200 and "Waiting for the web listener" in response.text
         with Store(db) as store:
             assert store.settings(alice).telegram_commands_enabled
             assert store.settings(alice).telegram_command_user == "123"
@@ -400,3 +400,78 @@ def test_fresh_command_arriving_during_long_poll_is_accepted(platform, monkeypat
                 await bot.poll_bot(store, vault, KEY, TOKEN, client, ORIGIN)
         asyncio.run(check())
         assert len(commands(store)) == 1 and commands(store)[0]["status"] == "sent"
+
+
+def test_shutdown_waits_for_sqlite_contention_before_leaving_listener_scope(platform, monkeypatch):
+    """A synchronous SQLite wait must never let the listener outlive its owner."""
+    db, key, *_ = platform
+    Vault(key)
+    locked, release, attempted = threading.Event(), threading.Event(), threading.Event()
+    def hold_database():
+        with Store(db) as writer:
+            with writer.db:
+                writer.db.execute("BEGIN IMMEDIATE")
+                locked.set()
+                release.wait(10)
+    locker = threading.Thread(target=hold_database)
+    locker.start()
+    assert locked.wait(5)
+    original_store, original_join = bot.Store, threading.Thread.join
+    waits = []
+    def blocked_store(path):
+        attempted.set()
+        return original_store(path)
+    def join(thread, timeout=None):
+        if thread.name == "telegram-commands":
+            waits.append(timeout)
+            # Release a real competing transaction only once shutdown is waiting.
+            release.set()
+        return original_join(thread, timeout)
+    monkeypatch.setattr(bot, "Store", blocked_store)
+    monkeypatch.setattr(threading.Thread, "join", join)
+    try:
+        with bot.command_listener(db, key):
+            assert attempted.wait(5)
+            assert locked.is_set() and not release.is_set()
+        assert waits == [None]
+        assert not any(t.name == "telegram-commands" and t.is_alive() for t in threading.enumerate())
+    finally:
+        release.set()
+        locker.join(5)
+
+
+def test_listener_has_exclusive_ownership_and_releases_lock_after_shutdown(platform, monkeypatch):
+    db, key, *_ = platform
+    started = threading.Event()
+    async def blocked(*args):
+        started.set()
+        await asyncio.Event().wait()
+    monkeypatch.setattr(bot, "listen", blocked)
+    with bot.command_listener(db, key):
+        assert started.wait(5)
+        with pytest.raises(ValueError, match="already owns"):
+            with bot.command_listener(db, key):
+                pytest.fail("Second listener acquired the same database")
+    started.clear()
+    with bot.command_listener(db, key):
+        assert started.wait(5)
+
+
+def test_serve_owns_listener_for_exactly_the_server_lifetime(platform, monkeypatch):
+    from job_radar.cli import main
+    import uvicorn
+    db, key, *_ = platform
+    started = threading.Event()
+    async def blocked(*args):
+        started.set()
+        await asyncio.Event().wait()
+    def serve(app, **kwargs):
+        assert started.wait(5)
+        assert str(app.state.db_path) == str(db)
+        with pytest.raises(ValueError, match="already owns"):
+            with bot.command_listener(db, key):
+                pytest.fail("Serving process did not own the listener")
+    monkeypatch.setattr(bot, "listen", blocked)
+    monkeypatch.setattr(uvicorn, "run", serve)
+    assert main(["--db", str(db), "--master-key-file", str(key), "serve"]) == 0
+    assert not any(t.name == "telegram-commands" and t.is_alive() for t in threading.enumerate())
