@@ -188,3 +188,31 @@ def test_weak_screening_failure_is_verified_by_text_model(platform):
         job = inbox(store, alice)[0]
         assert job["criterion_values"]["engineering_role"] == "met"
         assert calls == ["/api/v1/systemone", "/api/v1/chat/completions"]
+
+
+def test_rules_failure_keeps_text_verification_independent_of_jev_threshold(platform):
+    from job_radar.platform.evaluation import evaluation_key
+
+    db, key, alice, _ = platform
+    vault, calls = Vault(key), []
+
+    def transport(request):
+        calls.append(request.url.path)
+        return reply(request)
+
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as client:
+        settings = store.settings(alice)
+        assert settings.screening == "rules" and settings.summaries and not settings.auto_reject
+        with store.db:
+            store.db.execute("UPDATE jobs SET title='Principal Software Engineer'")
+        store.save_secret(alice, "openrouter", "fake-openrouter-only", vault)
+        job = dict(store.db.execute("SELECT * FROM jobs").fetchone())
+        original_key = evaluation_key(job, settings, [])
+        assert run_job(store, vault, alice, client)[0] == "complete"
+        assert calls == ["/api/v1/chat/completions"]
+        assert inbox(store, alice)[0]["criterion_values"]["engineering_role"] == "unmet"
+        settings.reject_threshold = 1.0
+        store.save_settings(alice, settings)
+        assert evaluation_key(job, settings, []) == original_key
+        assert run_job(store, vault, alice, client)[0] == "complete"
+        assert calls == ["/api/v1/chat/completions"]  # Final result is reusable.

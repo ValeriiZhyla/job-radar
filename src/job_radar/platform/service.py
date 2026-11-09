@@ -126,7 +126,7 @@ def execute_run(store, vault, run, search_config="config/searches.yaml", client=
                             save_evaluation(store, user_id, job, stage_key, result, settings, run_id, config=screening_config(settings))
                         save_evaluation(store, user_id, job, key, result, settings, run_id)
                     rank = score(result.model_dump(), settings)
-                    confirmed_failure = any(f.value == "unmet" and f.confidence >= settings.reject_threshold and f.evidence
+                    confirmed_failure = settings.screening == "jev" and any(f.value == "unmet" and f.confidence >= settings.reject_threshold and f.evidence
                                             for f in result.findings if any(c.id == f.criterion_id and c.enabled and c.kind == "requirement" for c in settings.criteria))
                     if settings.screening == "llm":
                         result = evaluator.text(state)
