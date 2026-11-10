@@ -24,6 +24,12 @@ class Repository:
             # Retry only this idempotent local setup, never external work.
             deadline = time.monotonic() + 2
             while True:
+                remaining_ms = int((deadline - time.monotonic()) * 1000)
+                if remaining_ms <= 0:
+                    raise sqlite3.OperationalError("Database journal initialization timed out")
+                # Bound the native busy handler too: execute() itself can
+                # otherwise block for the connection's normal 30 seconds.
+                self.db.execute(f"PRAGMA busy_timeout={remaining_ms}")
                 try:
                     self.db.execute("PRAGMA journal_mode=WAL")
                     break
@@ -32,6 +38,7 @@ class Repository:
                     if code not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED} or time.monotonic() >= deadline:
                         raise
                     time.sleep(.02)
+            self.db.execute("PRAGMA busy_timeout=30000")
             self.migrate()
         except BaseException:
             self.db.close()

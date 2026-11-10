@@ -113,3 +113,37 @@ def test_cli_reprocesses_changed_rules_without_api(repo, row, monkeypatch):
     assert repo.jobs()[0]["classifier_version"] == "future-rule-test"
     assert repo.jobs()[0]["raw_payload"] == row["raw_payload"]
     assert repo.db.execute("SELECT COUNT(*) FROM job_classifications").fetchone()[0] == 2
+
+
+def test_wal_setup_obeys_deadline_under_real_read_lock_and_restores_busy_timeout(tmp_path):
+    import sqlite3
+    import threading
+    import time
+    import pytest
+    path = tmp_path / 'read-locked.sqlite3'
+    with sqlite3.connect(path) as db:
+        db.execute('CREATE TABLE preserved_marker (value INTEGER)')
+        db.execute('INSERT INTO preserved_marker VALUES (1)')
+    ready, release = threading.Event(), threading.Event()
+    def hold():
+        with sqlite3.connect(path) as db:
+            db.execute('BEGIN')
+            db.execute('SELECT * FROM preserved_marker').fetchall()
+            ready.set()
+            release.wait(4)
+            db.rollback()
+    thread = threading.Thread(target=hold)
+    thread.start()
+    assert ready.wait(2)
+    started = time.monotonic()
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            Repository(path)
+        assert time.monotonic() - started < 2.5
+    finally:
+        release.set()
+        thread.join()
+    with Repository(path) as repo:
+        assert repo.db.execute('PRAGMA busy_timeout').fetchone()[0] == 30000
+        assert repo.db.execute('PRAGMA journal_mode').fetchone()[0] == 'wal'
+        assert repo.db.execute('SELECT value FROM preserved_marker').fetchone()[0] == 1

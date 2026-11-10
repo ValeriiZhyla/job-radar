@@ -370,7 +370,7 @@ def test_salary_cannot_drop_surrounding_role_location_pay_kind_or_equity(long):
     item = result['observations'][0]
     assert all(token in item.text + item.source_context for token in ('L6', 'United States', 'TOTAL', 'equity'))
     assert item.value is None
-    assert bool(item.source_context) == long
+    assert 'Acme Salaries' in item.source_context and content in item.source_context
 
 
 def test_parent_company_profile_cannot_supply_subsidiary_rating():
@@ -443,12 +443,12 @@ def test_long_salary_context_is_persisted_supplied_to_evaluation_and_escaped_in_
     with Store(db) as store:
         assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
         item = store.db.execute("SELECT * FROM company_observations WHERE field='compensation'").fetchone()
-        assert item['source_context'] == context
+        assert context in item['source_context'] and 'Acme Salaries' in item['source_context']
         assert any(context in json.loads(s['text']).get('source_context', '') for s in store.company_sources(alice, 'Acme') if s['id'].endswith('_compensation'))
     with TestClient(create_app(db, platform[1])) as client:
         sign_in(client)
         page = client.get('/companies/1').text
-        assert 'Pay source context' in page and 'Staff Engineer L6' in page
+        assert 'Source context' in page and 'Staff Engineer L6' in page
         assert '<script>untrusted_source()' not in page and '&lt;script&gt;untrusted_source()' in page
 
 
@@ -470,9 +470,11 @@ def test_aggregate_looking_metric_cannot_share_reviewer_identity(platform, quote
         block['observations'][0].update(field='compensation_rating', text=quote, value=None, scale=None, review_count=None, scope='')
         next(c['url_citation'] for c in envelope['choices'][0]['message']['annotations'] if c['url_citation']['url'] == PROFILES['indeed'])['content'] = quote
     with Store(db) as store:
-        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'partial'
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
         assert not any('Jane Doe' in source['text'] for source in store.company_sources(bob, 'Acme'))
 
+        assert store.db.execute("SELECT status FROM company_source_checks WHERE source='indeed'").fetchone()[0] == 'not_found'
+        assert run_research(store, vault, alice, company, lambda r: pytest.fail('attributed review must be negative-cached'))[0] == 'complete'
 
 @pytest.mark.parametrize('source,url', [('indeed', 'https://www.indeed.com/cmp/Acme/reviews/review-by-jane-doe'),
                                       ('comparably', 'https://www.comparably.com/companies/acme/reviews/123456')])
@@ -577,3 +579,98 @@ def test_oversized_provider_excerpt_is_rejected_instead_of_losing_its_tail(sourc
     assert len(content) > 2000
     result = extract(source, quote, content, **({'value': 20, 'scale': 100} if source == 'comparably' else {}))
     assert result['status'] != 'found' and not result['observations']
+
+
+@pytest.mark.parametrize('source', ['comparably', 'levels'])
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize('difference', ['body', 'title', 'oversized', 'missing_content'])
+def test_differing_duplicate_citations_are_unusable_in_either_order(source, reverse, difference):
+    from types import SimpleNamespace
+    from job_radar.platform.models import Settings
+    url, quote = PROFILES[source], QUOTES[source]
+    citation = {'url': url, 'title': 'Acme Salaries' if source == 'levels' else 'Acme Reviews', 'content': quote}
+    other = dict(citation)
+    if difference == 'body':
+        other['content'] += '\n\nThis figure is total compensation for another country and cohort.'
+    elif difference == 'title':
+        other['title'] += ' — United States Staff Engineer L6'
+    elif difference == 'oversized':
+        other['content'] += ' Qualifying context.' * 150
+    else:
+        other.pop('content')
+    citations = [citation, other] if reverse else [other, citation]
+    item = {'field': 'compensation' if source == 'levels' else 'compensation_rating', 'text': quote,
+            'source_kind': 'public_reporting' if source == 'levels' else 'employee_reviews', 'source_url': url,
+            'scope': 'Germany' if source == 'levels' else 'worldwide'}
+    if source != 'levels':
+        item.update(value=84, scale=100, review_count=250)
+    envelope = {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({'sources': [
+        {'source': source, 'status': 'found', 'profile_url': url, 'observations': [item]}]}),
+        'annotations': [{'type': 'url_citation', 'url_citation': c} for c in citations]}}]}
+    evaluator = SimpleNamespace(settings=Settings(), request=lambda *args: envelope)
+    result = company_ratings.request_ratings(evaluator, {'source_name': 'Acme', 'website': OFFICIAL}, [source])[source]
+    assert result['status'] == 'not_found' and not result['observations']
+
+
+@pytest.mark.parametrize('duplicate_url', ['profile', 'observation'])
+def test_duplicate_context_cannot_publish_but_identical_copies_are_accepted(platform, duplicate_url):
+    db, vault, alice, bob, company = setup(platform)
+    def mutate(data, envelope):
+        block = next(b for b in data['sources'] if b['source'] == 'comparably')
+        citations = envelope['choices'][0]['message']['annotations']
+        original = next(c for c in citations if 'comparably' in c['url_citation']['url'])
+        identical = deepcopy(original)
+        citations.append(identical)
+        if duplicate_url == 'observation':
+            # Root profile identity can be separate from the cited metric URL.
+            original['url_citation']['url'] += '/compensation'
+            identical['url_citation']['url'] += '/compensation'
+            block['observations'][0]['source_url'] = original['url_citation']['url']
+            profile = deepcopy(original)
+            profile['url_citation']['url'] = block['profile_url']
+            citations.append(profile)
+        conflicting = deepcopy(original)
+        conflicting['url_citation']['content'] = 'Results for a different employer.\n\n' + conflicting['url_citation']['content']
+        citations.insert(0, conflicting)
+        # Repeated identical contexts for another source are harmless.
+        citations.append(deepcopy(next(c for c in citations if 'indeed' in c['url_citation']['url'])))
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router([], mutate=mutate))[0] == 'complete'
+        assert store.db.execute("SELECT status FROM company_source_checks WHERE source='comparably'").fetchone()[0] == 'not_found'
+        assert not any('comparably' in s['source_url'] for s in store.company_sources(bob, 'Acme'))
+        assert store.db.execute("SELECT COUNT(*) FROM company_source_checks WHERE source IN ('indeed','levels') AND status='found'").fetchone()[0] == 2
+        assert run_research(store, vault, alice, company, lambda r: pytest.fail('conflict cache must be reused'))[0] == 'complete'
+        assert store.spending(alice) == .018
+
+
+@pytest.mark.parametrize('residual', ['\nBerlin', '\n\n[Other page](https://example.com/)',
+                                     '\n\nReview by Jane Doe', '\n\nThis profile covers a parent company.'])
+def test_unmodeled_context_completes_and_reuses_negative_cache(platform, residual):
+    db, vault, alice, bob, company = prepare(platform, company_research_sources=['comparably'])
+    calls = []
+    def mutate(data, envelope):
+        block = data['sources'][0]
+        quote = QUOTES['comparably'].rstrip('.')
+        block['observations'][0]['text'] = quote
+        citation = next(c['url_citation'] for c in envelope['choices'][0]['message']['annotations'] if 'comparably' in c['url_citation']['url'])
+        citation['content'] = quote + residual
+    with Store(db) as store:
+        assert run_research(store, vault, alice, company, router(calls, mutate=mutate, official_missing=True))[0] == 'complete'
+        assert store.db.execute("SELECT status FROM company_source_checks WHERE source='comparably'").fetchone()[0] == 'not_found'
+        assert not store.db.execute('SELECT 1 FROM company_observations').fetchone()
+        assert run_research(store, vault, alice, company, lambda r: pytest.fail('ordinary miss retried'))[0] == 'complete'
+        assert len(calls) == 2 and store.spending(alice) == .018
+
+
+def test_salary_title_qualifiers_are_preserved_alongside_the_complete_body():
+    quote = 'Median salary is USD 260,000.'
+    title = 'Acme Salaries — Staff Software Engineer L6, United States, Total compensation'
+    result = extract('levels', quote, quote, title=title)
+    assert result['status'] == 'found'
+    assert title in result['observations'][0].source_context and quote in result['observations'][0].source_context
+
+
+def test_unrecognized_review_title_qualifier_is_ordinary_unknown():
+    quote = 'Compensation score: 84/100, based on 250 ratings.'
+    result = extract('comparably', quote, quote, title='Acme Reviews — parent group results', value=84, scale=100)
+    assert result['status'] == 'not_found' and not result['observations']

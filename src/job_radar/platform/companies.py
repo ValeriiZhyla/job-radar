@@ -84,7 +84,7 @@ class Observation(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     field: str
     text: str = Field(min_length=10, max_length=600)
-    source_context: str = Field(default='', max_length=2000)
+    source_context: str = Field(default='', max_length=2500)
     value: float | None = Field(default=None, ge=0, le=1e12)
     scale: float | None = Field(default=None, gt=0, le=100)
     unit: str = Field(default='', max_length=40)

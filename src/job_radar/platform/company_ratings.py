@@ -102,6 +102,18 @@ def identity_title(title, company_name, exact=False):
                         re.sub(r'[^\w:|–-]+', ' ', title)) for name in names)
 
 
+def aggregate_title_only(title, source, company_name):
+    """Review titles must not introduce an unmodeled subject or qualifier."""
+    plain = normalize(re.sub(r'[^\w\s]+', ' ', title))
+    suffixes = {'', 'reviews', 'employee reviews', 'company reviews', 'ratings', 'reviews and ratings',
+                'culture', 'company culture', 'compensation', 'leadership', 'professional development',
+                'work life balance', 'pay and benefits'}
+    site = normalize(re.sub(r'[^\w\s]+', ' ', SOURCES[source]['name']))
+    headings = {prefix + name + (' ' + suffix if suffix else '')
+                for name in name_forms(company_name) for prefix in ('', 'working at ') for suffix in suffixes}
+    return plain in headings or any(plain == heading + ' ' + site for heading in headings)
+
+
 def bound_identity(citation, source, company):
     """Legal-name shortening needs an explicit primary website association."""
     content = citation['content'][:2000]
@@ -185,15 +197,8 @@ def validated_observation(item, citation, source, company_name):
     content = citation['content'][:2000]
     if item.source_context:
         raise ValueError  # Context is attached by the adapter, never generated.
-    if source != 'levels':
-        # Search snippets may begin inside an individual review even when the
-        # URL names the company. Do not drop an attribution in another clause
-        # or paragraph and reclassify its score as a company-wide aggregate.
-        attribution = (r'\b(?:individual(?:\s+employee)?\s+review|review(?:ed)?\s+(?:by|from)|(?:current|former)[\s-]+employee|anonymous|reviewer)\b'
-                       r'|(?:^|\n)\s*(?:author\s*:|by\s+\S)'
-                       r'|(?:^|\n|\.\s+)[^\n:()]{2,100}\([^\n()]{2,160}\)')
-        if re.search(attribution, content, re.I):
-            raise ValueError
+    if not contains(content, item.text):
+        raise ValueError
     # Publish the complete source clause, never a selected fragment hiding a
     # range/qualifier or a neighboring metric's denominator.
     clauses = re.split(r'(?<=[.!?])\s+|\n\s*\n|\[\.\.\.\]', content)
@@ -203,7 +208,7 @@ def validated_observation(item, citation, source, company_name):
         # Keep a contiguous extract without manufacturing numeric metadata.
         clause = item.text.strip()
     if not clause or not 10 <= len(clause) <= 600:
-        raise ValueError
+        raise UnusableEvidence
     if item.scope and not contains(clause, item.scope) or item.as_of and item.as_of.isoformat() not in clause:
         raise ValueError
     item.text = clause
@@ -222,8 +227,9 @@ def validated_observation(item, citation, source, company_name):
         # labeled context field; neither path fabricates numeric metadata.
         if len(content.strip()) <= 600:
             item.text = content.strip()
-        else:
-            item.source_context = content
+        # The title may carry role/level/location qualifiers absent from the
+        # body. Keep it with the complete body even for a short extract.
+        item.source_context = citation['title'] + '\n\n' + content
         return item
     if any(word not in SCOPE_WORDS and not word.isdigit() for word in re.findall(r'\w+', item.scope.casefold())):
         raise UnusableEvidence
@@ -232,16 +238,8 @@ def validated_observation(item, citation, source, company_name):
         raise ValueError
     names = '|'.join(re.escape(x) for x in name_forms(company_name))
     prefix = r'(?:as of \d{4}-\d{2}-\d{2},?\s+)?(?:(?:' + names + r")(?:'s)?\s+)?"
-    # A metric inside an individual's review is not a profile aggregate, and
-    # expanding that review could disclose the reviewer's name or job details.
-    if not re.match(r'(?:#{1,6}\s*)?' + prefix + label + r'(?!\w)', normalize(clause), re.I):
-        raise ValueError
     count = r'(?:[1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)'
     samples = re.findall(r'\b(?:based on|from)\s+(' + count + r')\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I)
-    if len(samples) != 1 or int(samples[0].replace(',', '')) < 1:
-        # Positive aggregate provenance, rather than an ever-growing list of
-        # author spellings, is required for every public workplace metric.
-        raise ValueError
     scope = (r'(?:\s+' + re.escape(item.scope) + r')?' if item.scope.casefold() in {'worldwide', 'globally', 'global'}
              else r'(?:\s+(?:in|for)\s+' + re.escape(item.scope) + r')?' if item.scope else '')
     sample = r'(?:,?\s*(?:based on|from)\s*(?:' + count + r'\s+(?:employee\s+)?(?:reviews|ratings)|employee feedback))?'
@@ -249,8 +247,11 @@ def validated_observation(item, citation, source, company_name):
                    r'(?:[ABCDF][+-]?(?:\s+grade)?|\d{1,3}(?:\.\d+)?(?:\s*(?:/|out of)\s*(?:5|100)(?:\s+stars?)?)?)'
                    r'(?:\s+or (?:higher|lower))?' + sample + scope + r'[.!]?')
     if item.value is None:
-        if item.scale is not None or item.review_count is not None or not re.fullmatch(raw_grammar, normalize(clause), re.I):
+        if item.scale is not None or item.review_count is not None:
             raise ValueError
+        if (len(samples) != 1 or int(samples[0].replace(',', '')) < 1
+                or not re.fullmatch(raw_grammar, normalize(clause), re.I)):
+            raise UnusableEvidence
         return item
     if item.scale != SOURCES[source]['scale']:
         raise ValueError
@@ -266,6 +267,8 @@ def validated_observation(item, citation, source, company_name):
         counts = re.findall(r'\b(?:based on|from)\s+([1-9]\d{0,2}(?:,\d{3})+|0|[1-9]\d*)\s+(?:employee\s+)?(?:reviews|ratings)\b', clause, re.I)
         if len(counts) != 1 or int(counts[0].replace(',', '')) != item.review_count:
             raise ValueError
+    if len(samples) != 1 or int(samples[0].replace(',', '')) < 1:
+        raise UnusableEvidence
     suffix = r'(?:\s+stars?)?(?:,?\s*(?:based on|from)\s+' + count + r'\s+(?:employee\s+)?(?:reviews|ratings))?'
     suffix += scope
     grammar = prefix + pattern + suffix + r'[.!]?'
@@ -274,7 +277,7 @@ def validated_observation(item, citation, source, company_name):
         # not become a falsely precise current aggregate. Keep the original
         # extract, with no normalized number/count/denominator.
         if not re.fullmatch(raw_grammar, normalize(clause), re.I):
-            raise ValueError
+            raise UnusableEvidence
         item.value = item.scale = item.review_count = None
     return item
 
@@ -331,6 +334,8 @@ def request_ratings(evaluator, company, sources):
         annotations = choice['message'].get('annotations', [])
         if not isinstance(annotations, list):
             annotations = []
+        if len(annotations) > 30:
+            raise ValueError
     except (KeyError, TypeError, ValueError, IndexError):
         raise JobAssessmentError('Company rating research returned an unusable result; no rating evidence was accepted.') from None
     results = {}
@@ -348,27 +353,45 @@ def request_ratings(evaluator, company, sources):
                 results[source]['status'] = block.status
                 continue
             url = profile_url(block.profile_url, source, company['source_name'])
-            citations = {}
-            for annotation in annotations[:30]:
+            grouped, conflicting = {}, set()
+            for annotation in annotations:
                 if not isinstance(annotation, dict) or annotation.get('type') != 'url_citation':
                     continue
                 citation = annotation.get('url_citation')
-                if (not isinstance(citation, dict) or not isinstance(citation.get('content'), str)
-                        or len(citation['content']) > 2000
-                        or not isinstance(citation.get('title'), str) or not identity_title(citation['title'], company['source_name'])):
+                if not isinstance(citation, dict):
                     continue
                 try:
                     cited = profile_url(citation.get('url'), source, company['source_name'])
                 except (ValueError, TypeError, AttributeError):
                     continue
-                if not bound_identity(citation, source, company):
+                # Group before any title/body filtering. A later cleaner or
+                # shorter copy must never hide an earlier qualifying context.
+                previous = grouped.get(cited)
+                if previous is not None and any(previous.get(key) != citation.get(key) for key in ('title', 'content')):
+                    conflicting.add(cited)
+                grouped[cited] = citation
+            citations, unusable = {}, set(conflicting)
+            for cited, citation in grouped.items():
+                if cited in conflicting:
+                    continue
+                if (not isinstance(citation.get('content'), str) or not isinstance(citation.get('title'), str)
+                        or not identity_title(citation['title'], company['source_name'])):
+                    continue
+                if (len(citation['content']) > 2000 or len(citation['title']) > 400
+                        or not bound_identity(citation, source, company)
+                        or source != 'levels' and not aggregate_title_only(citation['title'], source, company['source_name'])):
+                    unusable.add(cited)
                     continue
                 citations[cited] = citation
+            if url in unusable:
+                raise UnusableEvidence
             if url not in citations:
                 raise ValueError
             accepted = []
             seen = set()
             for item in block.observations:
+                if item.source_url in unusable:
+                    continue
                 if item.source_url not in citations:
                     raise ValueError
                 key = item.field, item.source_url, item.scope
@@ -387,6 +410,8 @@ def request_ratings(evaluator, company, sources):
                             if aggregate_context_only(citations[url], [item for item in accepted if item.source_url == url], source, company)}
                 accepted = [item for item in accepted if item.source_url in approved]
             results[source] = {'status': 'found' if accepted else 'not_found', 'profile_url': url, 'observations': accepted}
+        except UnusableEvidence:
+            results[source] = {'status': 'not_found', 'profile_url': url, 'observations': []}
         except (ValidationError, ValueError, TypeError, KeyError, AttributeError):
             # An invalid/missing source must not discard another source's
             # independently cited evidence or expose an upstream body.
