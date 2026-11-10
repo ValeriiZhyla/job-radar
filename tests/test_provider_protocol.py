@@ -279,3 +279,98 @@ def test_invalid_utf8_body_is_not_replaced_and_accepted_as_evidence(platform):
         assert status=='partial'
         assert store.provider_diagnostics(alice,run_id)[0]['diagnostic']['code']=='response_json'
         assert store.db.execute('SELECT charged_usd FROM usage_ledger WHERE run_id=?',(run_id,)).fetchone()[0] is None
+
+
+@pytest.mark.parametrize('encoding', ['gzip', 'deflate'])
+def test_genuinely_streamed_compression_is_decoded_with_an_output_bound(platform, encoding):
+    import zlib
+    db,vault,alice,bob,company=prepare(platform)
+    streams=[]
+    class Stream(httpx.SyncByteStream):
+        closed=False
+        def __init__(self,data): self.data=data
+        def __iter__(self):
+            for offset in range(0,len(self.data),29): yield self.data[offset:offset+29]
+        def close(self): self.closed=True
+    def transport(request):
+        assert request.headers['Accept-Encoding']=='identity'
+        original=research_response(request).content
+        stream=Stream(gzip.compress(original) if encoding=='gzip' else zlib.compress(original))
+        streams.append(stream)
+        return httpx.Response(200,stream=stream,headers={'Content-Encoding':encoding})
+    with Store(db) as store:
+        assert run_research(store,vault,alice,company,transport)[0]=='complete'
+        assert store.spending(alice)==.009 and all(s.closed for s in streams)
+
+
+def test_compressed_expansion_is_rejected_before_materializing_large_output():
+    import gc
+    import tracemalloc
+    from job_radar.platform.provider_protocol import bounded_response, ResponseTooLarge
+    packed=gzip.compress(b' '*(32*1024*1024))
+    class Stream(httpx.SyncByteStream):
+        closed=False
+        def __iter__(self): yield packed
+        def close(self): self.closed=True
+    stream=Stream()
+    with httpx.Client(transport=httpx.MockTransport(lambda req:httpx.Response(200,stream=stream,headers={'Content-Encoding':'gzip'}))) as client:
+        gc.collect()
+        tracemalloc.start()
+        try:
+            with pytest.raises(ResponseTooLarge): bounded_response(client,'https://openrouter.ai/api/v1/chat/completions','synthetic',{})
+            _,peak=tracemalloc.get_traced_memory()
+        finally: tracemalloc.stop()
+    assert stream.closed and peak<16*1024*1024
+
+
+@pytest.mark.parametrize('fault', ['unsupported', 'truncated', 'corrupt', 'extra_member'])
+def test_invalid_stream_encodings_fail_safely_without_inventing_free_usage(platform,fault):
+    db,vault,alice,bob,company=prepare(platform)
+    class Stream(httpx.SyncByteStream):
+        closed=False
+        def __init__(self,data): self.data=data
+        def __iter__(self): yield self.data
+        def close(self): self.closed=True
+    original=b'{"usage":{"cost":0.011},"choices":[]}'
+    packed=gzip.compress(original)
+    if fault=='truncated': packed=packed[:-8]
+    if fault=='corrupt': packed=packed[:-8]+b'xxxxxxxx'
+    if fault=='extra_member': packed+=gzip.compress(b'Additional qualifying response')
+    stream=Stream(packed)
+    with Store(db) as store:
+        status,run_id=run_research(store,vault,alice,company,lambda req:httpx.Response(200,stream=stream,headers={'Content-Encoding':'br' if fault=='unsupported' else 'gzip'}))
+        assert status=='partial' and stream.closed
+        assert store.provider_diagnostics(alice,run_id)[0]['diagnostic']['code']=='response_encoding'
+        row=store.db.execute('SELECT * FROM usage_ledger WHERE run_id=?',(run_id,)).fetchone()
+        assert row['charged_usd'] is None and store.spending(alice)==row['reserved_usd']
+
+
+@pytest.mark.parametrize('header', [b'\xb2',b'-1',b'1.5',b'nonsense',b'9'*500])
+def test_optional_bad_retry_metadata_does_not_hide_known_charges(platform,header):
+    db,vault,alice,bob,company=prepare(platform)
+    calls=[]
+    def transport(request):
+        calls.append(request)
+        return httpx.Response(429,headers=[(b'Retry-After',header)],json={'usage':{'cost':.011},'error':{'message':'synthetic'}})
+    with Store(db) as store:
+        status,run_id=run_research(store,vault,alice,company,transport)
+        assert status=='partial' and len(calls)==1 and store.spending(alice)==.011
+        diag=store.provider_diagnostics(alice,run_id)[0]['diagnostic']
+        assert diag['code']=='http_error' and diag['retry_after_seconds'] is None
+
+
+def test_retry_date_and_delay_are_bounded_metadata_only():
+    from datetime import UTC,datetime,timedelta
+    from email.utils import format_datetime
+    from job_radar.platform.provider_protocol import retry_delay
+    assert retry_delay('9999999999')==86400
+    assert 55<=retry_delay(format_datetime(datetime.now(UTC)+timedelta(seconds=60)))<=60
+    assert retry_delay('²') is None
+
+
+def test_unknown_http_status_preserves_known_usage_instead_of_failing_optional_diagnostics(platform):
+    db,vault,alice,bob,company=prepare(platform)
+    with Store(db) as store:
+        status,run_id=run_research(store,vault,alice,company,lambda req:httpx.Response(600,json={'usage':{'cost':.011}}))
+        assert status=='partial' and store.spending(alice)==.011
+        assert store.provider_diagnostics(alice,run_id)[0]['diagnostic']['http_status']==600

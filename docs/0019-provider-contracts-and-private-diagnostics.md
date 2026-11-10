@@ -12,7 +12,7 @@ Inspection found a separate reproducible contract mismatch: the requested review
 
 ## Decision
 
-Keep one fixed OpenRouter origin, existing per-account credentials and model allowlists. Preserve existing connect/read timeouts, monetary reservations and no automatic paid retries. Stream and cap decoded responses at 2 MiB; close the response on completion or failure and refuse redirects even if a supplied client enables them. Strictly decode UTF-8 and parse complete JSON objects with at most 64 levels. Accept a standalone JSON Markdown fence without repairing claims or discarding surrounding prose. Reject duplicate keys, non-finite numbers, malformed JSON, oversized responses and unsupported envelopes. No untrusted tool calls are executed locally.
+Keep one fixed OpenRouter origin, existing per-account credentials and model allowlists. Preserve existing connect/read timeouts, monetary reservations and no automatic paid retries. Request identity encoding and cap both wire and decoded responses at 2 MiB. Gzip/deflate use an output-limited decoder before allocating expanded chunks; reject unsupported, truncated or trailing encoded streams. Normalize optional Retry-After seconds/date metadata and ignore malformed values before accounting; close the response on completion or failure and refuse redirects even if a supplied client enables them. Strictly decode UTF-8 and parse complete JSON objects with at most 64 levels. Accept a standalone JSON Markdown fence without repairing claims or discarding surrounding prose. Reject duplicate keys, non-finite numbers, malformed JSON, oversized responses and unsupported envelopes. No untrusted tool calls are executed locally.
 
 Distinguish three boundaries:
 

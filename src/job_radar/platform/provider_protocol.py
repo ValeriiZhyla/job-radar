@@ -2,6 +2,9 @@
 import json
 import math
 import re
+import zlib
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Literal
 
 import httpx
@@ -13,6 +16,7 @@ CODES = {
     'timeout': 'Provider timed out', 'network': 'Connection failed',
     'http_error': 'Provider rejected the request', 'provider_error': 'Provider reported an error',
     'too_large': 'Provider response exceeded the size limit', 'response_json': 'Response was not valid JSON',
+    'response_encoding': 'Provider content encoding was unsupported or invalid',
     'envelope': 'Response envelope was invalid', 'usage': 'Provider accounting was invalid',
     'finish': 'Model did not finish a final answer', 'refusal': 'Model refused the request',
     'empty_content': 'Model returned no answer text', 'answer_json': 'Answer was not a JSON object',
@@ -32,7 +36,7 @@ class Diagnostic(BaseModel):
     model_config = ConfigDict(extra='forbid')
     scope: Literal['company', 'official', 'ratings', 'jev', 'text']
     code: str
-    http_status: int | None = Field(default=None, ge=100, le=599)
+    http_status: int | None = Field(default=None, ge=100, le=999)
     finish: Literal['stop', 'length', 'tool_calls', 'content_filter', 'error', 'unknown'] | None = None
     response_bytes: int | None = Field(default=None, ge=0, le=MAX_RESPONSE_BYTES + 1)
     content_chars: int | None = Field(default=None, ge=0, le=MAX_RESPONSE_BYTES)
@@ -165,17 +169,68 @@ class ResponseTooLarge(ValueError):
         super().__init__('Provider response exceeded the size limit')
 
 
+class ResponseEncodingError(ValueError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__('Provider content encoding was unsupported or invalid')
+
+
+def retry_delay(value):
+    """Optional metadata must never prevent settlement of a valid bill."""
+    if not isinstance(value, str) or len(value) > 128:
+        return None
+    value = value.strip()
+    if re.fullmatch(r'[0-9]{1,10}', value):
+        return min(int(value), 86400)
+    try:
+        date = parsedate_to_datetime(value)
+        if date.tzinfo is None:
+            return None
+        return min(max(math.ceil((date - datetime.now(UTC)).total_seconds()), 0), 86400)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
 def bounded_response(client, url, secret, payload):
     # Force redirect refusal even when an injected client enables redirects.
-    with client.stream('POST', url, headers={'Authorization': f'Bearer {secret}'}, json=payload, follow_redirects=False) as response:
+    with client.stream('POST', url, headers={'Authorization': f'Bearer {secret}', 'Accept-Encoding': 'identity'},
+                       json=payload, follow_redirects=False) as response:
         body = bytearray()
-        for chunk in response.iter_bytes(chunk_size=65536):
+
+        def append(chunk):
             if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
                 raise ResponseTooLarge(response.status_code)
             body.extend(chunk)
-        # iter_bytes() has already decoded any content encoding. Do not carry
-        # gzip/length headers onto the reconstructed in-memory response.
-        return httpx.Response(response.status_code, headers={'Retry-After': response.headers.get('Retry-After', '')},
+
+        if response.is_stream_consumed:
+            # Prebuffered test/custom transports have already decoded content.
+            for chunk in response.iter_bytes(chunk_size=65536):
+                append(chunk)
+        else:
+            encoding = response.headers.get('Content-Encoding', 'identity').strip().lower()
+            if encoding not in {'identity', 'gzip', 'deflate'}:
+                raise ResponseEncodingError(response.status_code)
+            decoder = zlib.decompressobj(16 + zlib.MAX_WBITS if encoding == 'gzip' else zlib.MAX_WBITS) if encoding != 'identity' else None
+            wire_bytes = 0
+            try:
+                for chunk in response.iter_raw(chunk_size=65536):
+                    wire_bytes += len(chunk)
+                    if wire_bytes > MAX_RESPONSE_BYTES:
+                        raise ResponseTooLarge(response.status_code)
+                    # HTTPX iter_bytes expands gzip before yielding a chunk.
+                    # Bound decoder output itself, before any expanded copy.
+                    append(decoder.decompress(chunk, MAX_RESPONSE_BYTES - len(body) + 1) if decoder else chunk)
+                    if decoder and decoder.unused_data:
+                        raise ResponseEncodingError(response.status_code)
+                if decoder and not decoder.eof:
+                    raise ResponseEncodingError(response.status_code)
+            except zlib.error:
+                raise ResponseEncodingError(response.status_code) from None
+        delay = retry_delay(response.headers.get('Retry-After', ''))
+        # Copy only a normalized ASCII delay. No original header can interfere
+        # with reconstruction or accounting, and decoded bytes stay decoded.
+        headers = {'Retry-After': str(delay)} if delay is not None else {}
+        return httpx.Response(response.status_code, headers=headers,
                               content=bytes(body), request=response.request)
 
 

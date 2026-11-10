@@ -9,7 +9,7 @@ from job_radar.config import Profile
 from job_radar.filtering.classifier import VERSION, classify
 from job_radar.platform.models import Assessment, Finding, Settings, fingerprint
 from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
-from job_radar.platform.provider_protocol import bounded_response, metadata, object_json, schema_metadata, ResponseTooLarge
+from job_radar.platform.provider_protocol import bounded_response, metadata, object_json, schema_metadata, ResponseTooLarge, ResponseEncodingError
 
 EVALUATOR_VERSION = "3.2.0"
 SCREENING_VERSION = "2.2.0"
@@ -227,7 +227,7 @@ class Evaluator:
             response = bounded_response(self.client, f"https://openrouter.ai/api/v1/{endpoint}", secret, payload)
             self.diagnostic('received', http_status=response.status_code, response_bytes=len(response.content))
             retry_after = response.headers.get('Retry-After', '')
-            if retry_after.isdigit() and len(retry_after) <= 5:
+            if re.fullmatch(r'[0-9]{1,5}', retry_after):
                 self.diagnostic('received', retry_after_seconds=min(int(retry_after), 86400))
             if response.status_code != 200:
                 # Some failed requests still report billable usage. Parse only
@@ -286,6 +286,11 @@ class Evaluator:
             if not settled:
                 self.store.settle(ledger, None, None, None, 'uncertain')
             raise ProviderError('OpenRouter response exceeded the size limit; cost reservation retained. No automatic paid retry was made.') from None
+        except ResponseEncodingError as exc:
+            self.diagnostic('response_encoding', http_status=exc.status)
+            if not settled:
+                self.store.settle(ledger, None, None, None, 'uncertain')
+            raise ProviderError('OpenRouter returned an unsupported or invalid content encoding; cost reservation retained. No automatic paid retry was made.') from None
         except (httpx.HTTPError, ValueError, TypeError, AttributeError, RecursionError) as exc:
             if isinstance(exc, httpx.HTTPError):
                 self.diagnostic('timeout' if isinstance(exc, httpx.TimeoutException) else 'network')
