@@ -263,14 +263,15 @@ def test_real_smtp_starttls_handshake_and_message_submission(tmp_path,monkeypatc
             while True:
                 line=stream.readline()
                 if not line:break
-                if line.startswith(b'ehlo'):
+                command=line.upper()
+                if command.startswith(b'EHLO '):
                     conn.sendall(b'250-local\r\n250 STARTTLS\r\n' if not tls else b'250 local\r\n')
-                elif line==b'STARTTLS\r\n':
+                elif command==b'STARTTLS\r\n':
                     conn.sendall(b'220 Ready for TLS\r\n');stream.close()
                     conn=context.wrap_socket(conn,server_side=True);stream=conn.makefile('rb');tls=True
-                elif line.startswith((b'mail FROM:',b'rcpt TO:')):
+                elif command.startswith((b'MAIL FROM:',b'RCPT TO:')):
                     assert tls;conn.sendall(b'250 OK\r\n')
-                elif line==b'data\r\n':
+                elif command==b'DATA\r\n':
                     assert tls;conn.sendall(b'354 Send data\r\n')
                     body=[]
                     while (part:=stream.readline())!=b'.\r\n':
@@ -278,11 +279,12 @@ def test_real_smtp_starttls_handshake_and_message_submission(tmp_path,monkeypatc
                     messages.append(b''.join(body));conn.sendall(b'250 Accepted\r\n')
                 else:raise AssertionError('Unexpected SMTP command')
             stream.close();conn.close()
-        except Exception as error:failures.append(type(error).__name__)
+        except Exception as error:failures.append(type(error).__name__+': '+str(error))
         finally:listener.close()
     thread=threading.Thread(target=server,daemon=True);thread.start()
     config=mail.Config('127.0.0.1',listener.getsockname()[1],'','','sender@example.test','https://jobs.example.test')
     result=mail.send(config,{'user_id':'local-test','recipient':'new@example.test'})
     thread.join(10)
-    assert result==('sent',None) and not thread.is_alive() and not failures
+    assert not failures,failures
+    assert result==('sent',None) and not thread.is_alive()
     assert len(messages)==1 and b'Your Job Radar account is ready' in messages[0]
