@@ -43,6 +43,7 @@ def worker(db_path, key_path, search_config="config/searches.yaml", once=False):
                     store.db.execute("INSERT INTO worker_state VALUES (1,?) ON CONFLICT(id) DO UPDATE SET heartbeat=excluded.heartbeat", (time.time(),))
                     store.db.execute('UPDATE mail_state SET heartbeat=? WHERE id=1',(time.time(),))
                 mail.process_one(store,mail_config)
+                if stopping:break
                 run = store.claim()
                 if run:
                     execute_run(store, vault, run, search_config)
