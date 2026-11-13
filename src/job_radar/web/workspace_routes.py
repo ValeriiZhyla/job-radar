@@ -31,12 +31,14 @@ def install(app,db_path,vault,render,form,auth,recent_auth):
         with Store(db_path) as store:
             settings=store.settings(user['id'])
             entries=settings.searches or discovery.preset('backend',settings.country)
+            count=0
             try:
                 if action=='preset':
                     entries=discovery.preset(str(data.get('preset','')),settings.country)
                     # Preview only: the explicit Save searches commits the replacement.
                 else:
-                    count=int(data.get('count','0'))
+                    count_text=str(data.get('count','0'))
+                    count=int(count_text) if count_text.isascii() and count_text.isdigit() and len(count_text)<=2 else 0
                     if not 1<=count<=10:raise ValueError('Keep between 1 and 10 searches.')
                     entries=[]
                     for i in range(count):
@@ -62,7 +64,7 @@ def install(app,db_path,vault,render,form,auth,recent_auth):
             except (ValueError,ValidationError):
                 # Re-render raw drafts so one invalid field cannot discard other edits.
                 drafts=[]
-                for i in range(min(10,max(1,int(data.get('count','1')) if str(data.get('count','1')).isdigit() else 1))):
+                for i in range(min(10,max(1,count))):
                     raw={k:str(data.get(f'{i}_{k}','')) for k in ('name','query','fields','geography','country','region')}
                     raw.update(categories=[c.strip() for c in str(data.get(f'{i}_categories','')).split(',') if c.strip()],
                                seniority=data.getlist(f'{i}_seniority'),work_mode=data.getlist(f'{i}_work_mode'),include_unspecified=data.get(f'{i}_include_unspecified')=='on')
@@ -78,19 +80,20 @@ def install(app,db_path,vault,render,form,auth,recent_auth):
     @app.get('/overview')
     async def overview(request:Request):
         user=auth(request)
-        today=applications.today()
+        today=time.strftime('%Y-%m-%d',time.gmtime())
+        application_day=applications.today()
         with Store(db_path) as store:
             settings=store.settings(user['id'])
             jobs=inbox(store,user['id'],settings)
             matches=[j for j in jobs if j['state']=='new' and not j['pending'] and j['ranking']['status']=='match' and not j['queue']['deferred']]
             matches.sort(key=lambda j:(j['ranking']['match'] or 0,j['first_seen_at']),reverse=True)
             active=[a for a in applications.records(store,user['id']) if not a['outcome']]
-            followups=sorted([a for a in active if a['follow_up_on'] and a['follow_up_on']<=today],key=lambda a:(a['follow_up_on'],a['job_id']))
+            followups=sorted([a for a in active if a['follow_up_on'] and a['follow_up_on']<=application_day],key=lambda a:(a['follow_up_on'],a['job_id']))
             runs=[dict(r) for r in store.db.execute('SELECT id,mode,status,created_at,progress_json,error FROM app_runs WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 5',(user['id'],))]
             costs=dict(store.db.execute('''SELECT COALESCE(SUM(charged_usd),0) AS charged,
                 COALESCE(SUM(CASE WHEN charged_usd IS NULL THEN reserved_usd ELSE 0 END),0) AS held
                 FROM usage_ledger WHERE user_id=? AND substr(created_at,1,7)=?''',(user['id'],today[:7])).fetchone())
-            day=store.db.execute('SELECT count(*) FROM app_runs WHERE user_id=? AND substr(created_at,1,10)=?',(user['id'],time.strftime('%Y-%m-%d',time.gmtime()))).fetchone()[0]
+            day=store.db.execute('SELECT count(*) FROM app_runs WHERE user_id=? AND substr(created_at,1,10)=?',(user['id'],today)).fetchone()[0]
             schedule=scheduling.get(store,user['id'])
             heartbeat=store.db.execute('SELECT heartbeat FROM worker_state WHERE id=1').fetchone()
         return render(request,'overview.html',today=today,matches=matches[:5],match_count=len(matches),

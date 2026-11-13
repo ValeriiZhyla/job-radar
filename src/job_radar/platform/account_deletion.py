@@ -44,6 +44,7 @@ def purge_one(store):
             store.db.execute('DELETE FROM job_search_matches WHERE search_id IN (SELECT id FROM searches WHERE owner_id=?)',(uid,))
             store.db.execute('DELETE FROM searches WHERE owner_id=?',(uid,))
             store.db.execute('DELETE FROM invitations WHERE created_by=?',(uid,))
+            store.db.execute('DELETE FROM invitations WHERE lower(email)=(SELECT lower(email) FROM users WHERE id=?)',(uid,))
             store.db.execute('DELETE FROM admin_operation_events WHERE actor_id=?',(uid,))
             # Every private entity declares user_id or owner_id. Fail atomically
             # on any unexpected inbound FK rather than orphaning another tenant.

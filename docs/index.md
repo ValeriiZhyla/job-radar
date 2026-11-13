@@ -82,6 +82,8 @@ Decision records document the existing MVP architecture. Their dates are the dat
 
 ## Experiment evidence
 
+- [Personal workspace verification](../reports/workspace-completion-verification-2026-11-13.md): personal search plans, account recovery/erasure, daily overview, historical browsing and responsive/container checks.
+
 - [Application tracker verification](../reports/application-tracker-verification-2026-11-13.md): private milestones, ghosting, cohort counts, migration preservation and responsive browser flows.
 
 - [Email digest verification](../reports/email-digests-verification-2026-11-13.md): channel combinations, verified recipients, recovery, migration preservation and responsive email; [HTML preview](../reports/email-digest-preview.html).

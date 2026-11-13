@@ -1042,6 +1042,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             usage=histories.get('usage',{}).get('rows',[]),histories=histories,selection=selection,
             history_views=history.VIEWS,history_statuses=history.STATUSES.get(selection['view'],()),
             email_errors=email_digests.ERRORS,emailing=any(d['status'] in {'queued','sending'} for d in histories.get('email',{}).get('rows',[])),
+            delivering=any(d['status'] in {'queued','sending'} for d in histories.get('telegram',{}).get('rows',[])),
             estimate=estimate,worker_online=bool(heartbeat and time.time()-heartbeat[0]<180),
             running=any(r['status'] in {'queued','running','cancel_requested'} for r in histories.get('runs',{}).get('rows',[])))
 

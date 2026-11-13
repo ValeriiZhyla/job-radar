@@ -15,7 +15,7 @@ from test_workspace_completion import seed_history
 @pytest.mark.parametrize('width',[320,375,1440])
 def test_personal_search_overview_history_and_recovery_flows(platform,width):
     from playwright.sync_api import sync_playwright,expect
-    with Store(platform[0]) as store:seed_history(store,platform[2],65)
+    with Store(platform[0]) as store:identities=seed_history(store,platform[2],65)
     captures=Path('/tmp/job-radar-workspace-browser');captures.mkdir(exist_ok=True)
     with dashboard_server(platform) as origin,sync_playwright() as pw:
         browser=(pw.webkit if width==375 else pw.chromium).launch()
@@ -60,6 +60,12 @@ def test_personal_search_overview_history_and_recovery_flows(platform,width):
         page.get_by_role('link',name='Previous',exact=True).click()
         expect(page.get_by_text('65 records · Page 3 of 4',exact=True)).to_be_visible()
         assert page.evaluate('window.__historyMarker')==1
+        if width==375:
+            with Store(platform[0]) as store,store.db:store.db.execute("UPDATE email_deliveries SET status='queued' WHERE id=?",(identities[-1],))
+            page.goto(origin+'/runs?view=email')
+            expect(page.locator('[data-live="deliveries"] .tag').first).to_have_text('Queued')
+            with Store(platform[0]) as store,store.db:store.db.execute("UPDATE email_deliveries SET status='sent' WHERE id=?",(identities[-1],))
+            expect(page.locator('[data-live="deliveries"] .tag').first).to_have_text('Accepted',timeout=12000)
         # Native links, GET filters and mutation forms work without enhancement.
         plain_context=browser.new_context(java_script_enabled=False,viewport={'width':width,'height':900})
         plain_context.add_cookies(context.cookies())

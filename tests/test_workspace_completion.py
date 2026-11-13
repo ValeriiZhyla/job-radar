@@ -302,3 +302,36 @@ def test_overview_counts_are_owner_scoped_schedule_and_costs_are_explicit(platfo
         assert '1</strong><span>Active applications' in page.text
         assert '1</strong><span>Follow-ups due' in page.text
         assert 'Run pipeline' in page.text
+
+
+def test_overview_month_matches_utc_budget_even_when_application_calendar_differs(platform,monkeypatch):
+    db,key,alice,bob=platform
+    with Store(db) as store:
+        run_id=store.enqueue(alice,'evaluate')
+        with store.db:
+            store.db.execute("UPDATE app_runs SET status='complete' WHERE id=?",(run_id,))
+            store.db.execute("INSERT INTO usage_ledger(user_id,run_id,provider,reserved_usd,charged_usd,created_at) VALUES (?,?,'text',.1,.1234,?)",(alice,run_id,now()))
+    monkeypatch.setattr(applications,'today',lambda:'2099-01-01')
+    with TestClient(create_app(db,key)) as client:
+        sign_in(client)
+        assert '$0.1234 reported this month' in client.get('/overview').text
+
+
+def test_reset_concurrent_completion_has_one_winner_and_missing_key_cannot_be_replaced(platform):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    db,key,alice,bob=platform
+    with Store(db) as store:token=reset_token(store,key,alice)
+    key.rename(key.with_suffix('.saved'))
+    with pytest.raises(ValueError,match='Master key is missing'):create_app(db,key)
+    assert not key.exists()
+    key.with_suffix('.saved').rename(key)
+    barrier=Barrier(2)
+    encoded=password_hash('synthetic-concurrent-reset')
+    def attempt():
+        with Store(db) as store:
+            barrier.wait(timeout=10)
+            try:password_recovery.complete(store,token,encoded);return True
+            except ValueError:return False
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(lambda _:attempt(),range(2)))==[False,True]
