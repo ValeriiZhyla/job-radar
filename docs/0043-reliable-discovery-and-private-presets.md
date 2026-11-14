@@ -1,6 +1,7 @@
 # 0043 — Reliable discovery and private presets
 
-Status: Accepted  
+Status: Accepted
+
 Date: 2026-11-14
 
 ## Context

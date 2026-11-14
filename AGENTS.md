@@ -100,6 +100,8 @@ A page's job upserts, classifications and request/response audit metadata commit
 | `user_jobs`, `company_evidence` | Private shortlist states, notes, labels, overrides and sourced employer context. |
 | `applications`, `application_milestones`, `application_events` | Owner/vacancy tracking, observed milestone dates and private timeline; discovery state Applied remains the automatic-processing guard. |
 | `evaluations` | Account/job semantic cache, assessment result, configuration snapshot and originating run. |
+| `ai_attempts` | Durable owner/vacancy/semantic-stage attribution to cost reservations; explicit run retry acknowledgements never release earlier holds. |
+| `search_presets`, `discovery_cursors` | Private bounded search-plan snapshots and owner/query backfill checkpoints committed with ingestion pages. |
 | `app_runs`, `usage_ledger`, `worker_state` | Durable work, progress, atomic cost reservations/usage and worker heartbeat. |
 | `deliveries`, `notified_jobs` | Durable Telegram intents, accepted-page checkpoints and per-account notification deduplication. |
 | `telegram_bot_state`, `telegram_command_accounts`, `telegram_command_updates` | Per-bot cursors/readiness, account/controller bindings and durable deduplicated command/reply intents. |

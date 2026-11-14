@@ -312,3 +312,11 @@ def test_legacy_synonym_budget_rotates_and_collection_details_are_private(platfo
         assert 'Discovery coverage' in page.text and 'Backend' in page.text
         sign_in(client,'bob@example.test')
         assert client.get('/runs/'+run_id).status_code==404
+
+
+@pytest.mark.parametrize('delay',['30','600'])
+def test_source_long_cooldown_stops_without_sleep_or_early_retry(delay):
+    waits=[]
+    with FreehireClient(transport=httpx.MockTransport(lambda _:httpx.Response(429,headers={'Retry-After':delay})),interval=0,sleep=waits.append) as client:
+        with pytest.raises(APIError,match='retry_later'):client.page({'limit':1,'offset':0})
+        assert client.requests==1 and waits==[]
