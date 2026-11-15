@@ -94,13 +94,17 @@ def test_dashboard_browser_flow(platform):
             page.get_by_role("heading", name="Opportunity inbox").wait_for()
             page.screenshot(path=str(directory / "inbox-desktop.png"), full_page=True)
             reveal_navigation(page, "/preferences").click()
+            page.get_by_label("Roles & work you want", exact=True).fill("Build backend and platform services")
             page.get_by_label("Product interests", exact=True).fill("Developer tools, infrastructure and databases")
             page.get_by_label("Weight for Technical fit").fill("3")
             page.get_by_role("button", name="Save preferences").click()
             page.wait_for_load_state("networkidle")
+            expect(page.get_by_text("Changes saved.", exact=True)).to_be_visible()
             assert not page.locator(".error-panel").count(), page.locator(".error-panel").inner_text()
             assert page.get_by_label("Product interests", exact=True).input_value() == "Developer tools, infrastructure and databases"
             reveal_navigation(page, "/connections").click()
+            expect(page).to_have_url(origin + "/connections")
+            expect(page.get_by_role("heading", name="OpenRouter", exact=True)).to_be_visible()
             page.locator("section").filter(has=page.get_by_role("heading", name="OpenRouter", exact=True)).get_by_label("API key", exact=True).fill("browser-openrouter-fake-key")
             page.locator("section").filter(has=page.get_by_role("heading", name="OpenRouter", exact=True)).get_by_role("button", name="Save securely").click()
             page.goto(origin + '/connections?section=ai')
@@ -198,7 +202,7 @@ def test_company_annotations_are_optional_and_do_not_rank_jobs(platform, width):
 def test_dashboard_responsive_surfaces(platform, payload, width):
     """Exercise real pages with mixed evidence states, local assets and mobile access."""
     from copy import deepcopy
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import expect, sync_playwright
     from job_radar.ingestion.normalize import normalize
     from job_radar.models import WireJob
     from job_radar.platform.evaluation import evaluation_key
@@ -274,7 +278,7 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
             assert page.get_by_role("button", name="Sign out", exact=True).is_visible()
             assert page.locator(".window-bar table").count() == 0
             if path == "/runs":
-                assert page.get_by_role("heading", name="Recent AI usage", exact=True).count() == 1
+                assert page.get_by_role("heading", name="AI usage history", exact=True).count() == 1
             if path in ("/jobs/1", "/connections", "/runs"):
                 page.screenshot(path=str(directory / f"{path.strip('/').replace('/', '-')}-{width}.png"), full_page=True)
             if path == f"/runs/{run_id}":
@@ -286,7 +290,7 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
                 page.screenshot(path=str(directory / f"run-results-{width}.png"), full_page=True)
         # Account navigation and logout must work even on a narrow screen and error page.
         reveal_navigation(page, "/account").click()
-        assert page.url == origin + "/account"
+        expect(page).to_have_url(origin + "/account")
         page.goto(origin + "/jobs/999999")
         assert page.locator(".error-panel").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

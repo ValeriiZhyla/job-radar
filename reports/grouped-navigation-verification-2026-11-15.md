@@ -10,6 +10,12 @@ Scope: replace the flat Discovery workspace menu with daily Job search and secon
 - Focused offline navigation/dashboard/font-cache checks: 34 passed, 10 opt-in browser skips. Existing browser flows were adapted to open the visible group before selecting destinations or signing out; their assertions and feature behavior remain intact. Required PR CI covers the full offline suite, package build and Compose validation; the PR review records additional browser regression results.
 - An isolated branch Compose stack built and reached web/worker readiness using `.env.example`, independent data and loopback port 8875. A synthetic administrator accessed Overview, Preferences, Company notes, Account and Administration successfully. Private responses remained `no-store`; internal health returned 200.
 
+## Existing test-fixture updates
+
+The broad dashboard smoke flow now supplies the required desired-work profile field, confirms the save before leaving, and uses the current AI usage history heading. Its account-navigation assertion waits for enhanced navigation. These repair older expectations without changing application validation or behavior.
+
+The first PR CI attempt passed 796 offline cases but failed the concurrent-registration fixture at its setup barrier. That fixture created the first master key concurrently in eight threads, unlike the application's startup-before-requests lifecycle. Initialize its temporary key before releasing concurrent requests; keep all eight actual registration requests and the exact-one-user/mail assertions. No production key or encryption code changes. The focused concurrency case passes; the final exact-head CI is required before merge.
+
 ## Boundaries
 
 No provider/source/Telegram/email requests, production-user impersonation or development import of production credentials. No database, worker, scheduling, ranking, session-policy or authorization changes. All existing routes and persistent data remain compatible. This refactor retains the existing authenticated navigation round trips and makes no new latency guarantee.
