@@ -1,4 +1,5 @@
 """Offline rendered flows, in-place navigation, no-JS fallback and text enlargement."""
+from browser_helpers import reveal_navigation
 import os
 from pathlib import Path
 
@@ -29,8 +30,7 @@ def test_personal_search_overview_history_and_recovery_flows(platform,width):
         page.get_by_role('button',name='Sign in',exact=True).click()
         page.goto(origin+'/overview')
         page.evaluate('window.__workspaceCompletionMarker=1')
-        if page.locator('[data-menu]').is_visible():page.locator('[data-menu]').click()
-        page.locator('#main-navigation').get_by_role('link',name='Discovery searches',exact=True).click()
+        reveal_navigation(page, '/searches').click()
         expect(page.get_by_role('heading',name='Discovery searches.',exact=True)).to_be_visible()
         assert page.evaluate('window.__workspaceCompletionMarker')==1
         page.get_by_label('Start with a preset').select_option('frontend')

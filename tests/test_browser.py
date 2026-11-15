@@ -1,4 +1,5 @@
 """Opt-in browser check: RUN_BROWSER=1 uv run pytest -q -m browser."""
+from browser_helpers import open_navigation_group, reveal_navigation
 import os
 from contextlib import contextmanager
 import socket
@@ -92,14 +93,14 @@ def test_dashboard_browser_flow(platform):
             assert "Opportunity inbox" in page.locator("h1").inner_text(), page.locator(".error-panel").inner_text() if page.locator(".error-panel").count() else page.locator("h1").inner_text()
             page.get_by_role("heading", name="Opportunity inbox").wait_for()
             page.screenshot(path=str(directory / "inbox-desktop.png"), full_page=True)
-            page.get_by_role("link", name="Preferences & weights").click()
+            reveal_navigation(page, "/preferences").click()
             page.get_by_label("Product interests", exact=True).fill("Developer tools, infrastructure and databases")
             page.get_by_label("Weight for Technical fit").fill("3")
             page.get_by_role("button", name="Save preferences").click()
             page.wait_for_load_state("networkidle")
             assert not page.locator(".error-panel").count(), page.locator(".error-panel").inner_text()
             assert page.get_by_label("Product interests", exact=True).input_value() == "Developer tools, infrastructure and databases"
-            page.get_by_role("link", name="Connections & budget").click()
+            reveal_navigation(page, "/connections").click()
             page.locator("section").filter(has=page.get_by_role("heading", name="OpenRouter", exact=True)).get_by_label("API key", exact=True).fill("browser-openrouter-fake-key")
             page.locator("section").filter(has=page.get_by_role("heading", name="OpenRouter", exact=True)).get_by_role("button", name="Save securely").click()
             page.goto(origin + '/connections?section=ai')
@@ -127,7 +128,7 @@ def test_dashboard_browser_flow(platform):
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.set_viewport_size({"width": 1440, "height": 1000})
             assert "browser-openrouter-fake-key" not in page.content()
-            page.get_by_role("link", name="Opportunity inbox", exact=True).click()
+            reveal_navigation(page, "/").click()
             page.get_by_role("link", name="Senior Backend Engineer", exact=True).click()
             page.get_by_label("Private notes").fill("Ask about team ownership")
             page.get_by_label("Status", exact=True).select_option("want_to_apply")
@@ -135,8 +136,7 @@ def test_dashboard_browser_flow(platform):
             assert page.get_by_label("Private notes").input_value() == "Ask about team ownership"
             page.screenshot(path=str(directory / "job-desktop.png"), full_page=True)
             page.set_viewport_size({"width": 390, "height": 844})
-            page.locator('[data-menu]').click()
-            page.get_by_role("link", name="Opportunity inbox", exact=True).click()
+            reveal_navigation(page, "/").click()
             assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
             page.screenshot(path=str(directory / "inbox-mobile.png"), full_page=True)
             assert not errors, errors
@@ -179,6 +179,7 @@ def test_company_annotations_are_optional_and_do_not_rank_jobs(platform, width):
         assert 'company_engineering' not in exported['effective_overrides']
         assert exported['company_marks']['ratings']['company_engineering'] == 0
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        open_navigation_group(page, 'settings')
         page.get_by_role('button', name='Sign out', exact=True).click()
         page.get_by_label('Email address').fill('bob@example.test')
         page.get_by_label('Password', exact=True).fill('a-long-test-password-only')
@@ -269,6 +270,7 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
             if overflow:
                 page.screenshot(path=str(directory / f"overflow-{width}.png"), full_page=True)
             assert not overflow, (width, path, page.evaluate("Array.from(document.querySelectorAll('main *')).filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => ({tag:e.tagName, cls:e.className, width:e.getBoundingClientRect().width})).slice(0,20)"))
+            open_navigation_group(page, 'settings')
             assert page.get_by_role("button", name="Sign out", exact=True).is_visible()
             assert page.locator(".window-bar table").count() == 0
             if path == "/runs":
@@ -283,13 +285,12 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
                 assert "This complete summary remains readable" in page.locator('.run-summary').first.inner_text()
                 page.screenshot(path=str(directory / f"run-results-{width}.png"), full_page=True)
         # Account navigation and logout must work even on a narrow screen and error page.
-        if page.locator('[data-menu]').is_visible():
-            page.locator('[data-menu]').click()
-        page.get_by_role("link", name="Account", exact=True).click()
+        reveal_navigation(page, "/account").click()
         assert page.url == origin + "/account"
         page.goto(origin + "/jobs/999999")
         assert page.locator(".error-panel").is_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+        open_navigation_group(page, 'settings')
         page.get_by_role("button", name="Sign out", exact=True).click()
         assert page.url.endswith("/login")
         page.goto(origin + "/register")
@@ -340,6 +341,7 @@ def test_application_status_tracking_and_private_feedback(platform, width):
             page.get_by_role('link', name='Ignore', exact=True).click()
             page.wait_for_url('**/?view=ignore')
         assert page.locator('.job-card').count() == 1
+        open_navigation_group(page, 'settings')
         page.get_by_role('button', name='Sign out', exact=True).click()
         page.get_by_label('Email address').fill('bob@example.test')
         page.get_by_label('Password', exact=True).fill('a-long-test-password-only')
@@ -365,7 +367,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             page.get_by_label('Email address').fill('alice@example.test')
             page.get_by_label('Password', exact=True).fill('a-long-test-password-only')
             page.get_by_role('button', name='Sign in').click()
-            page.get_by_role('link', name='Company notes', exact=True).click()
+            reveal_navigation(page, '/companies').click()
             page.get_by_role('link', name='Open notes').click()
             assert page.get_by_role('heading', name='Research sources', exact=True).count() == 0
             assert page.get_by_role('link', name='Source profile ↗', exact=True).count() == 0
@@ -397,8 +399,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             page.set_viewport_size({'width': 390, 'height': 844})
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
             page.screenshot(path='/tmp/job-radar-browser-check/company-sources-mobile.png', full_page=True)
-            page.locator('[data-menu]').click()
-            page.get_by_role('link', name='Connections & budget', exact=True).click()
+            reveal_navigation(page, '/connections').click()
             assert page.locator('[name=company_research_enabled]').count() == 0
             assert page.get_by_role('heading', name='Company research', exact=True).count() == 0
             page.goto(origin + '/connections?section=queue')
@@ -407,6 +408,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             assert page.locator('[name=company_research_sources]').count() == 0
             assert page.get_by_label('Levels.fyi · compensation context', exact=True).count() == 0
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+            open_navigation_group(page, 'settings')
             page.get_by_role('button', name='Sign out').click()
             page.get_by_label('Email address').fill('bob@example.test')
             page.get_by_label('Password', exact=True).fill('a-long-test-password-only')
