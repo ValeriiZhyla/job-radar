@@ -281,3 +281,24 @@ def test_suggestion_destinations_preserve_only_valid_local_draft_ids():
     assert destination('/searches#search-suggestions') == '/searches#search-suggestions'
     assert destination('/searches?suggestion=https://other.test') == '/'
     assert destination('/searches?suggestion='+ident+'&other=1') == '/'
+
+
+def test_schema_28_upgrade_only_adds_empty_private_draft_storage(platform):
+    db, key, alice, _ = platform
+    with Store(db) as store:
+        prepare(store, key, alice)
+        with store.db:
+            store.db.execute('DROP TABLE search_suggestions')
+            store.db.execute("DELETE FROM schema_migrations WHERE version='029_search_suggestions.sql'")
+        tables = [r[0] for r in store.db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")]
+        before = {t: [tuple(r) for r in store.db.execute('SELECT * FROM "'+t+'" ORDER BY rowid')] for t in tables}
+    for _ in range(2):
+        with Store(db) as store:
+            for table, rows in before.items():
+                actual = [tuple(r) for r in store.db.execute('SELECT * FROM "'+table+'" ORDER BY rowid')]
+                if table == 'schema_migrations':
+                    assert actual[:len(rows)] == rows and len(actual) == len(rows)+1
+                else:
+                    assert actual == rows, table
+            assert not store.db.execute('SELECT 1 FROM search_suggestions').fetchone()
+            assert not store.db.execute('PRAGMA foreign_key_check').fetchone()
