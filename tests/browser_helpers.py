@@ -2,8 +2,9 @@
 
 
 def open_navigation_group(page, group):
+    page.wait_for_load_state('load')
     menu = page.locator('[data-menu]')
-    if menu.is_visible() and menu.get_attribute('aria-expanded') != 'true':
+    if page.evaluate('innerWidth <= 800') and menu.is_visible() and menu.get_attribute('aria-expanded') != 'true':
         menu.click()
     disclosure = page.locator(f'[data-navigation-group="{group}"]')
     if not disclosure.evaluate('element => element.open'):
