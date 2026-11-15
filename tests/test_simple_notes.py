@@ -50,6 +50,12 @@ def test_company_notes_are_private_lists_with_revision_csrf_and_safe_returns(pla
         assert client.post('/companies/1/notes',data={'csrf':csrf,'action':'delete'}).status_code==400
         assert client.post('/companies/999999/notes',data={'csrf':csrf,'text':'hidden'}).status_code==404
         assert client.get('/export').json()[0]['company_notes'][0]['text']=='second fact'
+        with Store(db) as store:
+            with store.db:
+                company=store.db.execute("INSERT INTO companies(source_name,updated_at) VALUES ('No positions here','2026-11-15')").lastrowid
+            note=notes.save(store,alice,company,'A private standalone note')
+        response=client.post(f'/companies/{company}/notes/{note}',data={'csrf':csrf,'revision':'1','action':'delete'},follow_redirects=False)
+        assert response.status_code==303 and response.headers['location']=='/companies?saved=1'
 
 
 def test_position_and_company_notes_work_at_every_stage_without_changing_ai_or_state(platform):

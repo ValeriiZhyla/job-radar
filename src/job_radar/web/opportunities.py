@@ -18,6 +18,6 @@ def processing_result(job):
 def legacy_shortlist(query):
     view = LEGACY_VIEWS.get(dict(parse_qsl(query)).get('view'), dict(parse_qsl(query)).get('view'))
     if view=='applied':
-        fields={k:v for k,v in parse_qsl(query) if k in {'q','page'}}
+        fields={k:v[:200] for k,v in parse_qsl(query) if k in {'q','page'}}
         return '/tracking?'+urlencode({'view':'applied',**fields})
     return opportunities_url('/matches', query, view=view) if view in MATCH_VIEWS else None

@@ -602,6 +602,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 notes.save(store,user['id'],company_id,data.get('text',''),note_id,data.get('revision'),delete=data.get('action')=='delete')
             except notes.NoteError as exc:
                 raise HTTPException(exc.status,str(exc)) from None
+            if not jobs and not store.db.execute('SELECT 1 FROM company_notes WHERE user_id=? AND company_id=?',(user['id'],company_id)).fetchone():
+                return RedirectResponse('/companies?saved=1',303)
         target=destination(str(data.get('return_to','')),'')
         company_path=f'/companies/{company_id}'
         if target.partition('?')[0].partition('#')[0]!=company_path:

@@ -22,3 +22,5 @@ Applied belongs with submitted applications. The company page still exposed prod
 ## Consequences
 
 Users can record company or position information immediately at any stage. Note lists stay small and intentional; companies without notes do not appear in the library. Existing content and application history remain intact, and legacy bookmarks reach the new Applied tab. New annotations do not change evaluation behavior.
+
+[Verification](../reports/simple-notes-verification-2026-11-15.md).

@@ -67,6 +67,7 @@ def test_notes_from_positions_private_library_and_tracking(platform,row,width,ja
         boxes=[r.bounding_box() for r in page.locator('.position-row').all()]
         assert boxes[1]['y']>=boxes[0]['y']+boxes[0]['height']
         assert abs(boxes[0]['width']-boxes[1]['width'])<1
+        page.evaluate('document.activeElement?.blur(); window.scrollTo(0,0)')
         page.screenshot(path=str(directory/f'company-{width}-{javascript}.png'),full_page=True)
         page.get_by_role('link',name='Senior Backend Engineer',exact=True).click()
         expect(page.locator('.back-link')).to_contain_text('Company notes')
