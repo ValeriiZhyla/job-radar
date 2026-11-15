@@ -8,6 +8,8 @@ Five offline integration cases cover current complete vs stale/preliminary/missi
 
 Affected existing offline tests initially passed 47 cases. The prior All-opportunities assertion was updated for intentional inclusion of ignored jobs; its targeted rerun and the outcome case both passed (5.33s). Required exact-head PR CI covers the complete offline suite, packaging and Compose. Additional browser regression evidence is recorded in the focused PR review.
 
+The first full CI run passed 800 cases and skipped 72; two old assertions still expected Inbox to hide ignored jobs and remember a personal shortlist view. Those tests now verify inclusion in All opportunities and use the AI Needs review view for canonical-navigation coverage. Both affected modules passed all 92 cases (32.05s). Application code and the successful browser evidence are unchanged.
+
 ## Browser flow and layout
 
 Four new complete flows passed (45.10s): 375px WebKit and 1440px Chromium, each with JavaScript on/off. A user selects an AI-approved job, filters Matches, saves notes and returns with context, marks Applied, records Screening/Ghosted in Tracking, ignores the job and inspects the independent unchanged AI result. The flows verify active navigation, no automatic run/billing, new Execution access, private forms and persistent enhanced navigation.
