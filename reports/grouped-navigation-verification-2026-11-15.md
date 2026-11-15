@@ -12,7 +12,7 @@ Scope: replace the flat Discovery workspace menu with daily Job search and secon
 
 ## Existing test-fixture updates
 
-The broad dashboard smoke flow now supplies the required desired-work profile field, confirms the save before leaving, and uses the current AI usage history heading. Its account-navigation assertion waits for enhanced navigation. These repair older expectations without changing application validation or behavior.
+The broad dashboard smoke flow now supplies the required desired-work profile field, confirms the save before leaving, and uses the current AI usage history heading. The company form check uses the current optional scale label. Its account-navigation assertion waits for enhanced navigation. These repair older expectations without changing application validation or behavior.
 
 The first PR CI attempt passed 796 offline cases but failed the concurrent-registration fixture at its setup barrier. That fixture created the first master key concurrently in eight threads, unlike the application's startup-before-requests lifecycle. Initialize its temporary key before releasing concurrent requests; keep all eight actual registration requests and the exact-one-user/mail assertions. No production key or encryption code changes. The focused concurrency case passes; the final exact-head CI is required before merge.
 

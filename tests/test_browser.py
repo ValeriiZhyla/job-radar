@@ -381,7 +381,7 @@ def test_company_library_private_forms_and_mobile_layout(platform):
             page.get_by_label('Source URL', exact=True).fill('https://www.kununu.com/de/acme')
             page.get_by_label('Source type', exact=True).select_option('employee_reviews')
             page.get_by_label('Numeric value (optional)', exact=True).fill('4.1')
-            page.get_by_label('Original scale (5 or Comparably 100)', exact=True).fill('5')
+            page.get_by_label('Original scale (optional)', exact=True).fill('5')
             page.get_by_label('Review count', exact=True).fill('123')
             page.get_by_label('Scope', exact=True).fill('Germany engineering')
             page.get_by_role('button', name='Save private observation').click()
