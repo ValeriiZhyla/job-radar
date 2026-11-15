@@ -35,15 +35,18 @@ class Baselines:
             key = (owner, job['id'], config, fingerprint(fields))
             with self.lock:
                 value = self.entries.pop(key, None)
-                if value is None:
-                    source = load(job['id']) if 'description' not in job and load else job
-                    value = rule_assessment(source, settings).model_dump_json().encode()
-                    if len(value) > self.max_bytes:
-                        return json.loads(value) if payload else Assessment.model_validate_json(value)
-                    self.size += len(value)
-                self.entries[key] = value
-                while len(self.entries) > self.max_entries or self.size > self.max_bytes:
-                    self.size -= len(self.entries.popitem(last=False)[1])
+                if value is not None: self.entries[key] = value
+            if value is None:
+                # A slow miss must not lock out another owner's warm reads.
+                source = load(job['id']) if 'description' not in job and load else job
+                value = rule_assessment(source, settings).model_dump_json().encode()
+                if len(value) <= self.max_bytes:
+                    with self.lock:
+                        previous = self.entries.pop(key, None)
+                        if previous is not None: self.size -= len(previous)
+                        self.entries[key] = value; self.size += len(value)
+                        while len(self.entries) > self.max_entries or self.size > self.max_bytes:
+                            self.size -= len(self.entries.popitem(last=False)[1])
             # Callers never receive a shared mutable assessment.
             return json.loads(value) if payload else Assessment.model_validate_json(value)
         return assess

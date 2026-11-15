@@ -4,6 +4,7 @@ import json
 import threading
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import pytest
@@ -95,6 +96,26 @@ def test_baselines_are_owner_scoped_bounded_copied_and_invalidated(platform, mon
         tiny = Baselines(max_bytes=1)
         tiny.bind(alice,settings)(job)
         assert not tiny.entries and tiny.size == 0
+
+
+def test_slow_cache_miss_does_not_lock_out_another_owners_warm_read(platform,monkeypatch):
+    import job_radar.platform.workspace as workspace
+    db,_,alice,bob=platform
+    with Store(db) as store:
+        job=dict(store.db.execute('SELECT * FROM jobs').fetchone());settings=store.settings(alice)
+    cache=Baselines(); warm=cache.bind(alice,settings); expected=warm(job)
+    cold=cache.bind(bob,settings); original=workspace.rule_assessment
+    entered,release=threading.Event(),threading.Event()
+    def blocked(job,settings):
+        entered.set();release.wait(2);return original(job,settings)
+    monkeypatch.setattr(workspace,'rule_assessment',blocked)
+    with ThreadPoolExecutor(2) as pool:
+        slow=pool.submit(cold,job)
+        try:
+            assert entered.wait(1)
+            assert pool.submit(warm,job).result(timeout=.5)==expected
+        finally:release.set()
+        assert slow.result(timeout=1)==expected
 
 
 @pytest.mark.parametrize('mode',['rules','jev','llm'])
