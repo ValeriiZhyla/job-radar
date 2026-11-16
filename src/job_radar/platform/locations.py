@@ -154,6 +154,7 @@ def draft(settings, data=None, rules=None):
         for mode in MODES:
             result[mode+'_enabled']=getattr(setup,mode).enabled
             result[mode+'_places']=getattr(setup,mode).text()
+        if not result['remote_places']:result['remote_places']='Worldwide'
     except ValueError:
         # Keep unsupported legacy codes visible for repair without a GET write
         # or inventing a broader valid policy. Saving still validates strictly.
