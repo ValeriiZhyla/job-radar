@@ -26,8 +26,8 @@ PROFILE_FIELDS = (*PROFILE_EDIT_FIELDS, 'work_preferences', 'country', 'currency
 def update_profile(values, data, *, setup=False, fields=PROFILE_FIELDS):
     """Preserve unrelated settings and legacy clients; validate new profile forms.
 
-    A new form explicitly opts into version 2. Once opted in, omitting its marker
-    cannot downgrade the profile or bypass required experience/expectations.
+    New section forms opt into the CV profile. Once adopted, omitting its marker
+    cannot downgrade the profile or bypass the CV/target-role requirements.
     """
     cv_profile = values['profile_version'] == 3 or data.get('profile_version') == '3'
     structured = setup or values['profile_version'] == 2 or data.get('profile_version') == '2'

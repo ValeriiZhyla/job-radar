@@ -254,13 +254,21 @@ def test_removed_cv_history_keeps_missing_key_guard_and_account_purge(platform):
 
 
 def test_child_seccomp_denies_new_connections_processes_parent_signals_and_file_writes(tmp_path):
-    script='''import os,socket,sys
+    script='''import ctypes,errno,os,platform,socket,sys
 from job_radar.platform.cv_sandbox import restrict
 restrict()
 for action in (lambda:socket.socket(),lambda:os.fork(),lambda:os.kill(os.getppid(),0),lambda:open(sys.argv[1],'w')):
     try:action()
     except PermissionError:pass
     else:raise AssertionError('Sandbox allowed a forbidden action')
+libc=ctypes.CDLL(None,use_errno=True)
+queued=(129,297) if platform.machine()=='x86_64' else (138,240)
+for call in queued:
+    # Signal zero and null siginfo cannot send a real signal if the filter
+    # regresses. The filter must reject before the kernel validates arguments.
+    ctypes.set_errno(0)
+    assert libc.syscall(call,os.getppid(),0,0,0)==-1
+    assert ctypes.get_errno()==errno.EPERM
 print('sandbox restrictions passed')
 '''
     result=subprocess.run([sys.executable,'-c',script,str(tmp_path/'forbidden')],capture_output=True,text=True,timeout=10)
