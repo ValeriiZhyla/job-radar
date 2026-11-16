@@ -242,16 +242,18 @@ def test_collection_measures_additional_unique_positions_across_queries_and_repe
 
 
 def test_note_upgrade_preserves_old_filter_context_and_historical_snapshots(platform):
-    db,key,alice,_=platform
+    db,key,alice,bob=platform
     with Store(db) as store:
         prepare(store,key,alice)
         original=store.settings(alice).model_dump()
         original.pop('filtering_notes');original.pop('search_notes')
         original['profile_notes']='Legacy private review guidance.'
         frozen=json.dumps(original)
+        already_current=json.dumps(store.settings(bob).model_dump(),indent=2)
         run=store.enqueue(alice,'evaluate')
         with store.db:
             store.db.execute('UPDATE user_settings SET settings_json=? WHERE user_id=?',(frozen,alice))
+            store.db.execute('UPDATE user_settings SET settings_json=? WHERE user_id=?',(already_current,bob))
             store.db.execute("UPDATE app_runs SET status='complete',settings_json=? WHERE id=?",(frozen,run))
             store.db.execute("DELETE FROM schema_migrations WHERE version='030_search_and_filtering_notes.sql'")
         ciphertext=store.db.execute('SELECT ciphertext FROM user_secrets WHERE user_id=?',(alice,)).fetchone()[0]
@@ -264,6 +266,7 @@ def test_note_upgrade_preserves_old_filter_context_and_historical_snapshots(plat
             assert {k:v for k,v in raw.items() if k not in {'filtering_notes','search_notes'}}=={k:v for k,v in original.items() if k!='profile_notes'}
             assert store.db.execute('SELECT settings_json FROM app_runs WHERE id=?',(run,)).fetchone()[0]==frozen
             assert store.db.execute('SELECT ciphertext FROM user_secrets WHERE user_id=?',(alice,)).fetchone()[0]==ciphertext
+            assert store.db.execute('SELECT settings_json FROM user_settings WHERE user_id=?',(bob,)).fetchone()[0]==already_current
             assert not store.db.execute('SELECT 1 FROM usage_ledger').fetchone()
 
 

@@ -10,6 +10,7 @@ Date: 2026-11-16. Scope: explicit collection preferences, adaptive generated pla
 - Preview measures distinct sampled source IDs, without claiming total-query overlap. Actual collection counts distinct positions once across refresh/backfill pages and distinguishes additional vs earlier-query overlap; durable coverage matches committed data.
 - Manual edits and private preset duplicate/apply preserve city, employment and language filters. New empty fields preserve existing source-segment identities/cursors.
 - Migration 030 preserves old profile context as filtering notes, leaves search notes empty and retains historical raw snapshots and credential ciphertext. Reopening is idempotent. Legacy suggestion drafts remain readable/editable and stale for direct Apply.
+- Full CI exposed unnecessary JSON reformatting for already-current settings. Restrict migration updates to rows requiring conversion; keep the existing exact-byte schema-five preservation assertion and add an already-current indented-JSON regression case.
 
 ## Verification
 
