@@ -204,7 +204,9 @@ def stale(row, settings):
 
 def entries(row):
     settings = Settings.model_validate_json(row['settings_json'])
-    return [s.search(settings.country) for s in Suggestion.model_validate_json(row['result_json']).searches]
+    draft=Suggestion.model_validate_json(row['result_json'])
+    searches=[s.search(settings.country) for s in draft.searches]
+    return discovery.role_searches(searches) if draft.version==3 else searches
 
 
 def preview_searches(settings, searches):

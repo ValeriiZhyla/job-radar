@@ -164,6 +164,10 @@ def test_new_suggestion_samples_one_arrangement_and_applies_after_free_location_
         assert current.location_setup==changed.location_setup and len(current.searches)==2
         assert len(discovery.effective_searches(current))==4
         assert search_suggestions.present(row,current)['shared_locations']
+        assert search_suggestions.present(row,current)['applied']
+        current.searches=discovery.role_searches(current.searches)
+        store.save_settings(alice,current)
+        assert search_suggestions.present(row,current)['applied']
 
 
 @pytest.mark.parametrize('value',[
