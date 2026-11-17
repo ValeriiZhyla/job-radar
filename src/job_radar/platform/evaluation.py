@@ -379,6 +379,10 @@ class Evaluator:
         raw = self.request("jev", {"model": model, "state": state, "questions": questions})
         try:
             answers = raw["answers"]
+            for answer in answers.values():
+                for number in ('score', 'confidence'):
+                    if number in answer and type(answer[number]) not in {int, float}:
+                        raise ValueError('Jev scores and confidence must be numeric.')
             findings = []
             for c in self.settings.active_criteria():
                 if not c.enabled:

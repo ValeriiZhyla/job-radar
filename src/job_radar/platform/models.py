@@ -2,7 +2,7 @@ import hashlib
 import json
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, ValidationInfo, model_validator
 from job_radar.platform.providers import OPENROUTER_MODELS, OPENROUTER_JEV_MODELS
 from job_radar.platform.discovery import DiscoverySearch
 from job_radar.platform.search_preferences import SearchPreferences, filtering_context
@@ -152,8 +152,8 @@ class Settings(BaseModel):
 class Finding(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     criterion_id: str
-    value: str | float | None = None
-    confidence: float = Field(default=0, ge=0, le=1)
+    value: str | StrictFloat | None = None
+    confidence: StrictFloat = Field(default=0, ge=0, le=1)
     evidence: list[str] = Field(default_factory=list, max_length=5)
     reason: str = Field(default="", max_length=1000)
 
@@ -161,7 +161,7 @@ class Finding(BaseModel):
 class BenefitFlag(BaseModel):
     model_config = ConfigDict(extra='forbid', allow_inf_nan=False)
     value: Literal['yes', 'no', 'unknown'] = 'unknown'
-    confidence: float = Field(default=0, ge=0, le=1)
+    confidence: StrictFloat = Field(default=0, ge=0, le=1)
     evidence: list[str] = Field(default_factory=list, max_length=3)
     reason: str = Field(default='Not assessed or not clearly stated in the posting.', max_length=500)
 

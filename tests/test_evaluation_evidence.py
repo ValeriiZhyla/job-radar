@@ -1,7 +1,35 @@
+import json
+
+import httpx
 import pytest
 
-from job_radar.platform.evaluation import context, validated
-from job_radar.platform.models import Assessment, Finding, Settings, score
+from job_radar.platform.evaluation import Evaluator, JobAssessmentError, context, validated
+from job_radar.platform.models import Assessment, Criterion, Finding, Settings, score
+
+
+@pytest.mark.parametrize('value', [False, True, 0, 0.0])
+@pytest.mark.parametrize('stage', ['text', 'jev'])
+@pytest.mark.parametrize('field', ['rating', 'confidence'])
+def test_provider_booleans_cannot_become_ratings_but_numeric_zero_is_real(row, value, stage, field):
+    settings = Settings(criteria=[Criterion(id='fit', name='Fit', kind='rating', instructions='Compare explicit technical scope.')])
+    with httpx.Client(transport=httpx.MockTransport(lambda _: pytest.fail('No provider request'))) as client:
+        evaluator = Evaluator(None, None, 'owner', 'run', settings, client=client)
+        rating = value if field == 'rating' else 0
+        confidence = value if field == 'confidence' else .99
+        response = {'answers': {
+            'fit': {'score': rating, 'confidence': confidence},
+            'fit__evidence': {'choice': 'p1', 'confidence': .99}
+        }} if stage == 'jev' else {'choices': [{'finish_reason': 'stop', 'message': {'content': json.dumps({
+            'findings': [{'criterion_id': 'fit', 'value': rating, 'confidence': confidence, 'evidence': ['p1']}]
+        })}}]}
+        evaluator.request = lambda *_: response
+        if type(value) is bool:
+            with pytest.raises(JobAssessmentError, match='no result was accepted'):
+                getattr(evaluator, stage)(context(row, settings))
+        else:
+            result = getattr(evaluator, stage)(context(row, settings))
+            assert result.findings[0].value == 0
+            assert score(result.model_dump(), settings)['match'] == 0
 
 
 @pytest.mark.parametrize("pay", [
