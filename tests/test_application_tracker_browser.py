@@ -54,6 +54,7 @@ def test_application_tracking_funnel_and_outcomes(platform, row, width):
         panel.get_by_label('Reason (optional)', exact=True).fill('Recruiter stopped replying')
         panel.get_by_role('button', name='Close application', exact=True).click()
         expect(panel.locator('.application-tags').get_by_text('Ghosted', exact=True)).to_be_visible()
+        page.wait_for_load_state('load')
         page.evaluate('window.__applicationNavigationMarker=1')
         reveal_navigation(page, '/tracking').click()
         expect(page.get_by_role('heading', name='Tracking.', exact=True)).to_be_visible()
@@ -74,6 +75,7 @@ def test_application_tracking_funnel_and_outcomes(platform, row, width):
         page.goto(origin+'/jobs/1#application')
         panel=page.locator('#application')
         panel.get_by_role('button',name='Reopen application',exact=True).click()
+        page.wait_for_load_state('load')
         panel.locator('details > summary.button').click()
         panel.get_by_label('Outcome',exact=True).select_option('offer_accepted')
         assert panel.get_by_label('Last stage reached').input_value()=='offer'

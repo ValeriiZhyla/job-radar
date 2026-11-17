@@ -1,6 +1,7 @@
 # 0067: Bound request, transaction and delivery work
 
-Status: Accepted  
+Status: Accepted
+
 Date: 2026-11-17
 
 ## Context

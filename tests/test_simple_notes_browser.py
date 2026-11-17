@@ -41,6 +41,7 @@ def test_notes_from_positions_private_library_and_tracking(platform,row,width,ja
         page.get_by_role('button',name='Add note',exact=True).click()
         expect(page.locator('#company-notes .note-entry')).to_have_count(2)
         assert page.get_by_label('Private notes',exact=True).input_value().startswith('Ask about on-call')
+        page.wait_for_load_state('load')
         if javascript:page.evaluate('window.notesNavigationMarker=1')
         reveal_navigation(page,'/position-notes').click()
         expect(page.locator('.position-row')).to_have_count(1)
@@ -60,12 +61,17 @@ def test_notes_from_positions_private_library_and_tracking(platform,row,width,ja
         first.get_by_label('Company note',exact=True).fill('Recruiter confirmed remote contracts.')
         first.get_by_role('button',name='Save note',exact=True).click()
         expect(page.locator('.note-entry').first).to_contain_text('Recruiter confirmed')
+        page.wait_for_load_state('load')
         assert page.locator('[name=parent_id],[name=alias_id],[data-company-selector],[name=rating_company_engineering],[name=source_kind]').count()==0
         for scale in ['100%','200%']:
             page.evaluate('scale=>document.documentElement.style.fontSize=scale',scale)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,javascript,scale)
         page.evaluate('document.documentElement.style.fontSize="100%"')
-        boxes=[r.bounding_box() for r in page.locator('.position-row').all()]
+        # Compare one layout snapshot: viewport scroll anchoring can change
+        # between separate protocol round trips after restoring text size.
+        boxes=page.locator('.position-row').evaluate_all('''rows=>rows.map(row=>{
+            const {x,y,width,height}=row.getBoundingClientRect();return {x,y,width,height};
+        })''')
         assert boxes[1]['y']>=boxes[0]['y']+boxes[0]['height']
         assert abs(boxes[0]['width']-boxes[1]['width'])<1
         page.evaluate('document.activeElement?.blur(); window.scrollTo(0,0)')

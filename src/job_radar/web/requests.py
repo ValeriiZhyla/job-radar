@@ -56,4 +56,3 @@ class Forms:
     async def anonymous_password(self, request: Request):
         async with self.password(request, False) as data:
             yield data
-
