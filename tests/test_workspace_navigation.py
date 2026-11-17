@@ -325,11 +325,16 @@ def test_edits_before_modules_load_remain_unsaved_drafts(platform,engine):
     with dashboard_server(platform) as origin,sync_playwright() as pw:
         browser,context,page=browser_page(pw,origin,platform,engine=engine)
         pending=[];dialogs=[]
-        page.route('**/workspace-document.js',lambda route:pending.append(route))
+        def hold_module(route):
+            pending.append(route)
+            page.evaluate('window.__moduleRequestHeld = true')
+        page.route('**/workspace-document.js',hold_module)
         page.goto(origin+'/preferences/experience',wait_until='commit')
         field=page.get_by_label('Additional experience',exact=True)
         field.fill('Private draft entered before enhancement loaded')
+        page.wait_for_function('window.__moduleRequestHeld === true')
         assert pending
+        assert page.evaluate('!document.documentElement.classList.contains("enhanced")')
         pending.pop().continue_()
         page.wait_for_load_state('load')
         page.on('dialog',lambda dialog:(dialogs.append(dialog.message),dialog.dismiss()))

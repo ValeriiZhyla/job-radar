@@ -1,11 +1,14 @@
 """Synchronize native forms and navigate visible workspace disclosures."""
 
 
-def submit_native(page, button):
+def submit_native(page, button, *, key=None):
     """Wait for this native form's replacement document, including same-URL POSTs."""
     page.wait_for_load_state('load')
     with page.expect_event('load'):
-        button.click()
+        if key is None:
+            button.click()
+        else:
+            button.press(key)
 
 
 def open_navigation_group(page, group):
