@@ -1,5 +1,9 @@
 # Documentation
 
+- [0068: Current dashboard contract and pre-launch baseline](0068-prelaunch-current-contract-and-schema.md): retired entities, explicit transactions, workflow modules and development reset.
+- [Live schema inventory](schema-inventory.md): ownership, SQL consumers, retention and erasure.
+- [Refactoring verification](../reports/prelaunch-refactoring-2026-11-17.md): offline, browser, packaging and disposable Compose checks.
+
 - [0067: Review boundaries and reliability](0067-review-boundaries-and-reliability.md): bounded requests/transports, responsive authentication, atomic settings and safe live refresh.
 - [Pre-launch refactoring plan](refactoring-plan.md): current contracts, entity cleanup, a fresh schema baseline, transactions, modules and tests.
 - [Review remediation verification](../reports/review-remediation-2026-11-17.md): fixes for all ten review findings, regression coverage and final sweep/follow-up evidence.
@@ -155,7 +159,7 @@ Decision records document the existing MVP architecture. Their dates are the dat
 
 - [Application tracker verification](../reports/application-tracker-verification-2026-11-13.md): private milestones, ghosting, cohort counts, migration preservation and responsive browser flows.
 
-- [Email digest verification](../reports/email-digests-verification-2026-11-13.md): channel combinations, verified recipients, recovery, migration preservation and responsive email; [HTML preview](../reports/email-digest-preview.html).
+- [Email digest verification](../reports/email-digests-verification-2026-11-13.md): channel combinations, verified recipients, recovery, migration preservation and responsive email; [HTML preview](../tests/fixtures/email-digest-preview.html).
 
 - [Interface copy verification](../reports/interface-copy-verification-2026-11-13.md): application-wide copy review, preserved form contracts and mobile/desktop reflow.
 

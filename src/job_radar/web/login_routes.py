@@ -118,4 +118,3 @@ def install(app, auth, db_path, forms, read_page, render, secure_cookies, sessio
             uid,_=accounts.local_signup(store,exists['email'],encoded,digest(token))
         with Store(db_path) as store:
             return session_response(request,store,uid,data.get('remember')=='on','/setup')
-

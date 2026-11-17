@@ -122,4 +122,3 @@ def install(app, auth, db_path, forms, read_page, render):
             accounts.throttle(store,[(f'digest-retry:{user["id"]}',5)])
             email_digests.retry(store,user['id'],identity,data.get('expected'),data.get('accept_duplicate')=='on')
         return RedirectResponse('/runs/'+row['run_id'],303)
-

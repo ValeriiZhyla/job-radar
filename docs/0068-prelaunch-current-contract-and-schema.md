@@ -1,6 +1,7 @@
 # 0068: One dashboard contract and a clean pre-launch schema
 
-Status: Accepted; implementation validation recorded in the linked report  
+Status: Accepted; implementation validation recorded in the linked report
+
 Date: 2026-11-17
 
 ## Context

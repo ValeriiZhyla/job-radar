@@ -1,15 +1,15 @@
 # Job Radar refactoring plan
 
-Status: Proposed implementation backlog  
-Date: 2026-11-17  
-Baseline: `e6ca6c8`, followed by the review remediation on `codex/review-remediation`  
+Status: Implemented; final verification in [the implementation report](../reports/prelaunch-refactoring-2026-11-17.md)
+Date: 2026-11-17
+Baseline: `e6ca6c8`, followed by the review remediation on `codex/review-remediation`
 Scope: frontend, backend, entities, migrations and tests before first use
 
 ## Objective
 
 Keep the small Python/SQLite application easy to reason about. Prefer explicit functions, typed values and visible transactions over generic services, repositories for every table, dependency-injection containers, a frontend framework or additional background infrastructure. Preserve the legacy Germany engineering CLI and the current dashboard workflows. Simplification should remove behavior and compatibility branches that are no longer needed, rather than merely relocate them.
 
-The ten correctness/security findings are addressed in [0067](0067-review-boundaries-and-reliability.md). This document describes the larger structural cleanup that should follow. It does not claim that the proposed schema changes are already implemented.
+The ten correctness/security findings are addressed in [0067](0067-review-boundaries-and-reliability.md). This document records the authorized structural cleanup. [0068](0068-prelaunch-current-contract-and-schema.md) describes the implemented decisions and supersedes pre-launch dashboard compatibility clauses.
 
 ## 1. Establish one current dashboard contract
 
@@ -79,7 +79,7 @@ Keep controlled browser performance measurements separate from functional CI ass
 
 Acceptance: every test maps to a supported contract or failure mode, browser tests run in CI, no test-only production mutation API remains, and all offline suites pass from a clean checkout.
 
-## Suggested delivery order
+## Delivery order
 
 1. Land the review remediation and regression coverage.
 2. Consolidate dashboard settings/snapshots and delete retired UI/model paths.
