@@ -52,6 +52,7 @@ def test_private_criteria_controls_and_type_explanations(platform,width,javascri
         card.locator('summary').filter(has_text='Edit').click()
         card.get_by_label('Name',exact=True).fill('Private decision ownership')
         card.get_by_role('button',name='Save rules',exact=True).click()
+        page.wait_for_load_state('load')  # The native editor save loads a fresh document and its modules.
         expect(page.get_by_text('Private decision ownership',exact=True)).to_be_visible()
         # All controls retain the shared dimensions, including quick toggles.
         if javascript:
@@ -103,6 +104,7 @@ def test_switch_saves_without_navigation_and_keeps_drafts_focus_and_pending_read
         assert len(dialogs)==1
         expect(field).to_have_value('Keep this private draft while switching the criterion.')
         card.get_by_role('button',name='Save rules',exact=True).click()
+        page.wait_for_load_state('load')  # The native editor save loads a fresh document and its modules.
         expect(page.get_by_role('switch',name='Use Technical fit',exact=True)).not_to_be_checked()
         # A navigation clicked during a save waits for its committed state.
         held.clear();reads.clear()

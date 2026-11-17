@@ -96,7 +96,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
     templates = Jinja2Templates(directory=ROOT / "templates")
     templates.env.globals['ui_version'] = hashlib.sha256(b''.join(
-        (ROOT / name).read_bytes() for name in ('static/app.js', 'static/location-editor.js', 'static/app.css', 'static/theme.css', 'templates/base.html')
+        path.read_bytes() for path in [*sorted((ROOT / 'static').glob('*.js')), ROOT / 'static/app.css', ROOT / 'static/theme.css', ROOT / 'templates/base.html']
     )).hexdigest()[:16]
     templates.env.filters['datetime']=lambda stamp:datetime.fromtimestamp(stamp,UTC).strftime('%d %b %Y %H:%M UTC')
     templates.env.globals["queue_reasons"] = QUEUE_REASONS

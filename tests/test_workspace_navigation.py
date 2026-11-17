@@ -263,6 +263,7 @@ def test_live_refresh_rejects_a_different_workspace_before_inserting_private_htm
         html = html.replace('data-live="history"', 'data-private-canary="true" data-live="history"')
     with dashboard_server(platform) as origin, sync_playwright() as pw:
         browser, context, page = browser_page(pw, origin, platform, engine=engine)
+        page.clock.install()
         page.goto(origin+'/runs')
         inserted, reloads = [], []
         page.expose_function('recordPrivateInsertion', lambda: inserted.append(True))
@@ -278,7 +279,7 @@ def test_live_refresh_rejects_a_different_workspace_before_inserting_private_htm
             else:
                 route.continue_()
         page.route(origin+'/runs', intercept)
-        page.evaluate('void refreshProgress()')
+        page.clock.fast_forward(5000)
         for _ in range(100):
             if reloads:break
             page.wait_for_timeout(25)
@@ -294,8 +295,8 @@ def test_stalled_live_refresh_times_out_and_can_refresh_again(platform):
         store.enqueue(platform[2], 'evaluate')
     with dashboard_server(platform) as origin, sync_playwright() as pw:
         browser, context, page = browser_page(pw, origin, platform)
-        page.goto(origin+'/runs')
         page.clock.install()
+        page.goto(origin+'/runs')
         requests = []
         def intercept(route):
             if route.request.headers.get('x-job-radar-refresh'):
@@ -303,14 +304,37 @@ def test_stalled_live_refresh_times_out_and_can_refresh_again(platform):
                 if len(requests) > 1:route.continue_()
             else:route.continue_()
         page.route(origin+'/runs', intercept)
-        page.evaluate('void refreshProgress()')
+        page.clock.fast_forward(5000)
         for _ in range(100):
             if requests:break
             page.wait_for_timeout(10)
         assert len(requests) == 1
         page.clock.fast_forward(11000)
-        page.wait_for_function('() => !refreshing')
-        page.evaluate('void refreshProgress()')
-        page.wait_for_function('() => !refreshing')
+        page.wait_for_timeout(100)  # Let the timed-out response settle and schedule recovery.
+        with page.expect_response(lambda response: response.request.headers.get('x-job-radar-refresh')=='1'):
+            page.clock.fast_forward(5000)
         assert len(requests) == 2
+        context.close();browser.close()
+
+
+@pytest.mark.browser
+@browser_check
+@pytest.mark.parametrize('engine',['chromium','webkit'])
+def test_edits_before_modules_load_remain_unsaved_drafts(platform,engine):
+    from playwright.sync_api import sync_playwright,expect
+    with dashboard_server(platform) as origin,sync_playwright() as pw:
+        browser,context,page=browser_page(pw,origin,platform,engine=engine)
+        pending=[];dialogs=[]
+        page.route('**/workspace-document.js',lambda route:pending.append(route))
+        page.goto(origin+'/preferences/experience',wait_until='commit')
+        field=page.get_by_label('Additional experience',exact=True)
+        field.fill('Private draft entered before enhancement loaded')
+        assert pending
+        pending.pop().continue_()
+        page.wait_for_load_state('load')
+        page.on('dialog',lambda dialog:(dialogs.append(dialog.message),dialog.dismiss()))
+        reveal_navigation(page,'/criteria').click()
+        expect(page).to_have_url(origin+'/preferences/experience')
+        expect(field).to_have_value('Private draft entered before enhancement loaded')
+        assert len(dialogs)==1
         context.close();browser.close()
