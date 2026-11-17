@@ -1,16 +1,15 @@
 """Owner-bound, CSRF-protected suggestion intents and explicit draft application."""
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from job_radar.platform import discovery, search_suggestions
 from job_radar.platform.store import Store
 
 
-def install(app, db_path, form, auth, search_page):
+def install(app, forms, db_path, auth, search_page):
     @app.post('/searches/suggestions')
-    async def generate(request: Request):
+    def generate(request: Request, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
         with Store(db_path) as store:
             try:
                 ident = search_suggestions.enqueue(store, user['id'], str(data.get('intent', '')),
@@ -24,9 +23,8 @@ def install(app, db_path, form, auth, search_page):
         return RedirectResponse('/searches?suggestion='+ident+'#search-suggestions', 303)
 
     @app.post('/searches/suggestions/{ident}')
-    async def change_suggestion(request: Request, ident: str):
+    def change_suggestion(request: Request, ident: str, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
         with Store(db_path) as store:
             row = search_suggestions.get(store, user['id'], ident)
             if not row:

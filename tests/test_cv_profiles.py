@@ -369,12 +369,12 @@ def test_blank_cv_fields_preserve_legacy_paid_cache_semantics(row):
     assert restored.matching_policy==1
     assert restored.evaluation_config()==settings.evaluation_config()
     assert 'additional_skills' not in restored.evaluation_config() and 'cv_text_hash' not in restored.evaluation_config()
-    assert EVALUATOR_VERSION=='3.8.0' and SCREENING_VERSION=='2.8.0'
-    # Reference keys from the pre-CV settings/semantics at 8de0a31. Blank new
-    # defaults must not force another paid evaluation for an unchanged profile.
+    assert EVALUATOR_VERSION=='3.9.0' and SCREENING_VERSION=='2.9.0'
+    # Blank new defaults add no cache change beyond the explicit evaluator
+    # version change. Compare equivalent old/current inputs, not an old digest.
     sample={'content_hash':'legacy-cv-upgrade-fixture'}
-    assert evaluation_key(sample,settings,[])=='47b386d2cdcb1a978b4aff1b364b34d370057f2d78cd7b47b49475144422eb0a'
-    assert screening_key(sample,settings,[])=='c98453ea22671666cf218cd30abfb86c47573938d5585980a13578d7e8094eda'
+    assert evaluation_key(sample,settings,[])==evaluation_key(sample,restored,[])
+    assert screening_key(sample,settings,[])==screening_key(sample,restored,[])
     changed=settings.model_copy(update={'additional_skills':'Rust and distributed storage.'})
     assert evaluation_key(row,changed,[])!=evaluation_key(row,settings,[])
 

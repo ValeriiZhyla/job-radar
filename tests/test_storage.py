@@ -1,4 +1,8 @@
 import json
+import os
+import stat
+
+import pytest
 
 from job_radar.filtering.classifier import classify
 from job_radar.ingestion.normalize import normalize
@@ -65,10 +69,30 @@ def test_migrations_and_backup_reopen(repo, row, tmp_path):
     repo.db.commit()
     destination = tmp_path / "backup.sqlite3"
     repo.backup(destination)
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o600
     with Repository(destination) as restored:
         assert restored.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert restored.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 1
         assert {r[0] for r in restored.db.execute("SELECT version FROM schema_migrations")} == {"001_initial.sql", "002_dashboard.sql", "003_openrouter_only.sql", "004_run_results.sql", "005_telegram_commands.sql", "006_company_library.sql", "007_company_research_version.sql", "008_company_source_checks.sql", "009_company_source_context.sql", "010_provider_diagnostics.sql", "011_research_excerpts.sql", "012_product_source_context.sql", "013_retire_company_research.sql", "014_company_marks.sql", "015_application_states.sql", "016_everyday_workflows.sql", "017_google_accounts.sql", "018_approval_email.sql", "019_single_salary_target.sql", "020_email_verification.sql", "021_posting_based_ranking.sql", "022_email_job_digests.sql", "023_pipeline_schedules.sql", "024_admin_operations.sql", "025_application_tracker.sql", "026_personal_searches_and_recovery.sql", "027_reliable_discovery_and_presets.sql", "028_simple_company_notes.sql", "029_search_suggestions.sql", "030_search_and_filtering_notes.sql", "031_private_cv.sql", "032_known_evidence_ranking.sql"}
+
+
+def test_backup_is_private_and_never_replaces_existing_paths(repo, tmp_path):
+    destination = tmp_path / 'private' / 'nested' / 'backup.sqlite3'
+    previous = os.umask(0o022)
+    try:
+        repo.backup(destination)
+    finally:
+        os.umask(previous)
+    assert stat.S_IMODE(destination.stat().st_mode) == 0o600
+    assert stat.S_IMODE(destination.parent.stat().st_mode) == 0o700
+    assert stat.S_IMODE(destination.parent.parent.stat().st_mode) == 0o700
+    before = destination.read_bytes()
+    for path in (destination, tmp_path / 'link'):
+        if path != destination:
+            path.symlink_to(destination)
+        with pytest.raises(ValueError, match='already exists'):
+            repo.backup(path)
+    assert destination.read_bytes() == before
 
 
 def test_parallel_journal_initialization_and_migrations_preserve_existing_data(tmp_path):

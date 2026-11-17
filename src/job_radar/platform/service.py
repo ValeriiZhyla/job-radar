@@ -12,7 +12,7 @@ from job_radar.platform.evaluation import BudgetReached, Evaluator, JobAssessmen
 from job_radar.platform.models import Assessment, Settings, RETIRED_CRITERION_IDS, fingerprint, score
 from job_radar.platform.providers import OPENROUTER_MODELS
 from job_radar.platform.queue import plan_queue, queue_metadata
-from job_radar.platform.companies import for_job, job_marks, seed
+from job_radar.platform.companies import job_marks, seed
 from job_radar.platform.job_states import AUTOMATICALLY_DEFERRED_STATES
 from job_radar.platform.compensation import BENEFIT_INSTRUCTIONS
 from job_radar.platform.cv_contract import CVError
@@ -189,7 +189,8 @@ def execute_run(store, vault, run, search_config="config/searches.yaml", client=
             # The legacy shared rule table keeps its default profile; personal results live in evaluations.
             profile = Profile()
             token = store.secret(user_id, "freehire", vault)
-            with FreehireClient(interval=config.request_interval_seconds, token=token, use_environment_token=False,cancelled=cancelled,deadline=deadline) as source:
+            with FreehireClient(interval=config.request_interval_seconds, token=token, use_environment_token=False,cancelled=cancelled,deadline=deadline,
+                                checkpoint=lambda: store.progress(run_id, progress)) as source:
                 results = (discovery.collect(store,source,settings,user_id,cancelled,run_id=run_id) if settings.searches is not None else
                     ingest(store, source, config, profile, discovery_country=settings.country,cancelled=cancelled,cursor_owner=user_id,app_run_id=run_id))
             progress.update(collected=sum(r["retrieved"] for r in results), new=sum(r["new"] for r in results), updated=sum(r["updated"] for r in results))
@@ -431,12 +432,12 @@ def send_delivery(store, vault, delivery, client=None, active_run_id=None):
             message = messages[index]
             body = {"chat_id": payload["chat_id"], "text": message["text"], "link_preview_options": {"is_disabled": True}}
             body.update({k: message[k] for k in ("parse_mode", "reply_markup") if k in message})
-            response = client.post(f"https://api.telegram.org/bot{token}/sendMessage", json=body)
-            data = response.json()
+            from job_radar.platform.telegram_transport import post
+            status_code, data = post(client, f"https://api.telegram.org/bot{token}/sendMessage", body)
             if not isinstance(data, dict):
                 raise ValueError
-            if response.status_code != 200 or not data.get("ok"):
-                state = "uncertain" if response.status_code >= 500 or data.get("error_code", 0) >= 500 else "failed"
+            if status_code != 200 or not data.get("ok"):
+                state = "uncertain" if status_code >= 500 or data.get("error_code", 0) >= 500 else "failed"
                 break
             received = data["result"]["message_id"]
             if type(received) is not int or received <= 0:

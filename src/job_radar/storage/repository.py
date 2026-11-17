@@ -131,8 +131,23 @@ class Repository:
         return [dict(r) for r in self.db.execute(query, (role,) if role else ())]
 
     def backup(self, destination: str | Path):
-        if Path(destination).exists():
-            raise ValueError("backup destination already exists; choose a new path")
-        Path(destination).parent.mkdir(parents=True, exist_ok=True)
-        with sqlite3.connect(destination) as target:
-            self.db.backup(target)
+        destination = Path(destination)
+        missing = []
+        parent = destination.parent
+        while not parent.exists():
+            missing.append(parent)
+            parent = parent.parent
+        for directory in reversed(missing):
+            directory.mkdir(mode=0o700, exist_ok=True)
+        try:
+            fd = os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            raise ValueError("backup destination already exists; choose a new path") from None
+        with os.fdopen(fd, 'wb'):
+            pass
+        target = sqlite3.connect(destination)
+        try:
+            with target:
+                self.db.backup(target)
+        finally:
+            target.close()

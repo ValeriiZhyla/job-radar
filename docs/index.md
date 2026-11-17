@@ -1,5 +1,9 @@
 # Documentation
 
+- [0067: Review boundaries and reliability](0067-review-boundaries-and-reliability.md): bounded requests/transports, responsive authentication, atomic settings and safe live refresh.
+- [Pre-launch refactoring plan](refactoring-plan.md): current contracts, entity cleanup, a fresh schema baseline, transactions, modules and tests.
+- [Review remediation verification](../reports/review-remediation-2026-11-17.md): fixes for all ten review findings, regression coverage and final sweep/follow-up evidence.
+
 - [0066: Known-evidence ranking and default checks](0066-known-evidence-ranking-and-default-checks.md): known-only Match, 4/2/1 weights, separate language/optional education and preserved historical scoring.
 - [0065: Profile-first search setup](0065-profile-first-search-setup.md): current search, profile generation and previews, with manual configuration under Advanced.
 - [Search setup verification](../reports/simpler-search-setup-verification-2026-11-16.md): saved/draft separation, native/mobile workflows and private preset controls.

@@ -3,7 +3,7 @@ import re
 import secrets
 import time
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import ValidationError
 
@@ -16,7 +16,7 @@ from job_radar.platform.store import Store
 from job_radar.web.search_setup import current_search
 
 
-def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
+def install(app, forms,db_path,vault,render,auth,recent_auth,read_page):
     def search_page(request,store,user_id,**context):
         settings=store.settings(user_id)
         if settings.location_setup and 'entries' in context and all(isinstance(e,discovery.DiscoverySearch) for e in context['entries']):
@@ -45,12 +45,11 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
             return search_page(request,store,user['id'],entries=entries)
 
     from job_radar.web.search_suggestion_routes import install as install_suggestions
-    install_suggestions(app,db_path,form,auth,search_page)
+    install_suggestions(app,forms,db_path,auth,search_page)
 
     @app.post('/searches/presets/{ident}')
-    async def change_preset(request:Request,ident:str):
+    def change_preset(request:Request,ident:str, data=Depends(forms.authenticated)):
         user=auth(request)
-        data=await form(request)
         with Store(db_path) as store:
             try:
                 with store.db:
@@ -66,9 +65,8 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
         return RedirectResponse('/searches?saved=1&advanced=1#search-advanced',303)
 
     @app.post('/searches')
-    async def save_searches(request:Request):
+    def save_searches(request:Request, data=Depends(forms.authenticated)):
         user=auth(request)
-        data=await form(request)
         action=data.get('action','save')
         with Store(db_path) as store:
             settings=store.settings(user['id'])
@@ -176,13 +174,12 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
         try:accounts.throttle(store,[('password-recovery:'+ip,10),('password-recovery:global',100)])
         except ValueError:raise HTTPException(429,'Too many attempts. Try again in 15 minutes.') from None
 
-    @app.get('/forgot-password')
-    async def forgot_password(request:Request):
+    @read_page('/forgot-password')
+    def forgot_password(request:Request):
         return recovery_page(request)
 
     @app.post('/forgot-password')
-    async def request_reset(request:Request):
-        data=await form(request,False)
+    def request_reset(request:Request, data=Depends(forms.anonymous)):
         with Store(db_path) as store:
             limit(request,store)
             try:email=accounts.email_address(data.get('email',''))
@@ -196,8 +193,8 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
         response.delete_cookie('jr_password_reset',path='/password/complete')
         return response
 
-    @app.get('/reset-password')
-    async def reset_link(request:Request):
+    @read_page('/reset-password')
+    def reset_link(request:Request):
         if len(request.url.query)>128 or set(request.query_params)!={'token'} or len(request.query_params.getlist('token'))!=1:return invalid_reset(request)
         token=request.query_params['token']
         try:
@@ -207,16 +204,15 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
         response.set_cookie('jr_password_reset',token,httponly=True,secure=app.state.secure_cookies,samesite='lax',max_age=1800,path='/password/complete')
         return response
 
-    @app.get('/password/complete')
-    async def reset_form(request:Request):
+    @read_page('/password/complete')
+    def reset_form(request:Request):
         try:
             with Store(db_path) as store:password_recovery.proof(store,request.cookies.get('jr_password_reset',''))
         except ValueError:return invalid_reset(request)
         return recovery_page(request,complete=True)
 
     @app.post('/password/complete')
-    async def complete_reset(request:Request):
-        data=await form(request,False)
+    def complete_reset(request:Request, data=Depends(forms.anonymous_password)):
         try:
             with Store(db_path) as store:
                 limit(request,store)
@@ -238,9 +234,8 @@ def install(app,db_path,vault,render,form,auth,recent_auth,read_page):
         return response
 
     @app.post('/account/delete')
-    async def delete_account(request:Request):
+    def delete_account(request:Request, data=Depends(forms.authenticated_password)):
         user=auth(request)
-        data=await form(request)
         recent_auth(request,data)
         if str(data.get('confirmation','')).strip().lower()!=user['email'].lower():
             raise HTTPException(400,'Type your account email to confirm deletion.')

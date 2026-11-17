@@ -290,8 +290,8 @@ def score(assessment: dict, settings: Settings, overrides: dict | None = None) -
     coverage = known / total if total else 0
     match = round(weighted / known, 1) if known and (settings.matching_policy >= 2 or coverage >= settings.minimum_coverage) else None
     rejected = settings.auto_reject and any(
-        (c.id in overrides and overrides[c.id] == "unmet") or
-        (findings.get(c.id, {}).get("value") == "unmet" and findings[c.id].get("confidence", 0) >= settings.reject_threshold)
+        (overrides[c.id] == "unmet" if c.id in overrides else
+         findings.get(c.id, {}).get("value") == "unmet" and findings[c.id].get("confidence", 0) >= settings.reject_threshold)
         for c in settings.active_criteria() if c.kind == "requirement")
     status = "excluded" if rejected else "review" if unmet or unknown or cautions or match is None else "match"
     result = {"match": None if rejected else match, "coverage": round(coverage, 3), "status": status,

@@ -9,7 +9,7 @@ from functools import wraps
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -20,15 +20,15 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.datastructures import QueryParams
 
 from job_radar.platform.bot import controller
-from job_radar.platform.models import RETIRED_CRITERION_IDS, Criterion, Settings, fingerprint
+from job_radar.platform.models import RETIRED_CRITERION_IDS, Criterion, Settings
 from job_radar.platform.profile import PROFILE_FIELDS, PROFILE_SECTIONS, PREFERENCE_FIELDS, PREFERENCE_PATHS, update_profile
 from job_radar.platform.providers import OPENROUTER_MODELS, OPENROUTER_JEV_MODELS, UNAVAILABLE_TEXT_MODELS
 from job_radar.platform.provider_protocol import CODES as PROVIDER_CODES, SCOPES as PROVIDER_SCOPES
 from job_radar.platform.security import DUMMY_HASH, SECRET_KINDS, Vault, digest, password_hash, password_matches
-from job_radar.platform.service import estimate_work, inbox, safe_url
+from job_radar.platform.service import estimate_work, inbox
 from job_radar.platform.queue import QUEUE_REASONS
 from job_radar.platform.job_states import JOB_STATES, LEGACY_VIEWS, QUEUE_LANES
-from job_radar.platform import companies, notes, cv
+from job_radar.platform import notes, cv
 from job_radar.platform.store import Store
 from job_radar.platform import sessions
 from job_radar.platform import accounts, applications, google_auth, email_digests, mail, scheduling, unsubscribe
@@ -184,18 +184,10 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return user
 
     async def form(request, authenticated=True, *, uploads=False):
-        parser_request=request
-        if request.url.path=='/preferences/location':
-            received=0
-            async def bounded_receive():
-                nonlocal received
-                message=await request.receive()
-                if message['type']=='http.request':
-                    received+=len(message.get('body',b''))
-                    if received>128000:raise HTTPException(413,'Location preferences are too large.')
-                return message
-            parser_request=Request(request.scope,receive=bounded_receive)
-        data = await parser_request.form(max_fields=8 if uploads else 900 if request.url.path=='/preferences/location' else 300, max_files=1 if uploads else 0, max_part_size=2048 if uploads else 1024*1024)
+        if request.url.path.startswith('/preferences/') and request.url.path not in {*PREFERENCE_PATHS, '/preferences/cv/upload', '/preferences/cv/remove'}:
+            raise HTTPException(404, 'Preferences section not found')
+        from job_radar.web.requests import read_form
+        data = await read_form(request, uploads=uploads)
         if authenticated:
             expected = auth(request)["csrf"]
         else:
@@ -207,6 +199,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             raise HTTPException(403, "Form expired. Reload the page and try again.")
         request.state.safe_form={k:str(v) for k,v in data.items() if k not in {'csrf','token','password','password_confirmation','current','current_password','invite_token','cv_file'}}
         return data
+
+    from job_radar.web.requests import Forms
+    forms = Forms(form)
 
     def recent_auth(request,data):
         user=auth(request)
@@ -252,10 +247,10 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             elif re.fullmatch(r'/companies/[0-9]+/notes(?:/[0-9]+)?',path):
                 response=await company_detail(request,int(path.split('/')[2]))
             else:
-                response=render(request,'error.html',error=' '.join(errors.values()),code=status)
+                response=await run_in_threadpool(render,request,'error.html',error=' '.join(errors.values()),code=status)
             response.status_code=status
             return response
-        response=render(request,'error.html',error=' '.join(errors.values()),code=status)
+        response=await run_in_threadpool(render,request,'error.html',error=' '.join(errors.values()),code=status)
         response.status_code=status
         return response
 
@@ -267,14 +262,14 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 return RedirectResponse("/login?" + urlencode({"next": next_url}), status_code=303)
             return RedirectResponse("/login", status_code=303)
         if exc.status_code in {400,428,429} and request.url.path=='/login':
-            response=render(request,'login.html',email=getattr(request.state,'safe_form',{}).get('email',''),destination=destination(getattr(request.state,'safe_form',{}).get('next')),errors={'form':exc.detail})
+            response=await run_in_threadpool(render,request,'login.html',email=getattr(request.state,'safe_form',{}).get('email',''),destination=destination(getattr(request.state,'safe_form',{}).get('next')),errors={'form':exc.detail})
             response.status_code=exc.status_code
             return response
         if exc.status_code in {400,428,429}:
             return await redisplay(request,{'form':str(exc.detail)},exc.status_code)
         if exc.status_code==409 and request.url.path.startswith('/admin/operations/'):
             return await redisplay(request,{'form':str(exc.detail)},409)
-        response=render(request,'error.html',error=exc.detail,code=exc.status_code)
+        response=await run_in_threadpool(render,request,'error.html',error=exc.detail,code=exc.status_code)
         response.status_code=exc.status_code
         return response
 
@@ -303,8 +298,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return HTMLResponse("Invalid request", status_code=400)
 
     @app.post('/navigation/context')
-    async def navigation_context(request: Request):
-        data = await form(request)
+    def navigation_context(request: Request, data=Depends(forms.authenticated)):
         user = auth(request)
         target = destination(str(data.get('destination', '')), '')
         if not target:
@@ -315,14 +309,14 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 store.db.execute('INSERT INTO workspace_state (user_id,inbox_query) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET inbox_query=excluded.inbox_query', (user['id'], query))
         return JSONResponse({'owner': user['id'], 'ui': templates.env.globals['ui_version']})
 
-    @app.get("/healthz")
-    async def health():
+    @read_page("/healthz")
+    def health():
         with Store(db_path) as store:
             store.db.execute("SELECT 1").fetchone()
         return {"status": "ok"}
 
-    @app.get("/login")
-    async def login_page(request: Request):
+    @read_page("/login")
+    def login_page(request: Request):
         destination = login_destination(request.query_params.get("next"))
         if request.state.user:
             return RedirectResponse(destination, 303)
@@ -334,8 +328,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         response.set_cookie("jr_login_csrf", token, httponly=True, secure=secure_cookies, samesite="strict", max_age=3600)
         return response
 
-    @app.get('/email/unsubscribe')
-    async def unsubscribe_page(request:Request):
+    @read_page('/email/unsubscribe')
+    def unsubscribe_page(request:Request):
         token=request.query_params.get('token')
         if token is not None:
             with Store(db_path) as store:
@@ -354,8 +348,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return response
 
     @app.post('/email/unsubscribe')
-    async def unsubscribe_confirm(request:Request):
-        await form(request,False)
+    def unsubscribe_confirm(request:Request, data=Depends(forms.anonymous)):
         with Store(db_path) as store:
             try:unsubscribe.confirm(store,vault,request.cookies.get('jr_unsubscribe',''))
             except ValueError:raise HTTPException(400,'This unsubscribe link is invalid.')
@@ -365,8 +358,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return response
 
     @app.post("/login")
-    async def login(request: Request):
-        data = await form(request, False)
+    def login(request: Request, data=Depends(forms.anonymous_password)):
         email, password = str(data.get("email", "")).lower().strip()[:254], str(data.get("password", ""))
         key = digest((request.client.host if request.client else "unknown") + ":" + email)
         ip_key = digest("ip:" + (request.client.host if request.client else "unknown"))
@@ -394,8 +386,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             return session_response(request,store,row['id'],data.get('remember')=='on',next_url)
 
     @app.post("/logout")
-    async def logout(request: Request):
-        await form(request)
+    def logout(request: Request, data=Depends(forms.authenticated)):
         with Store(db_path) as store:
             user=auth(request)
             if user.get('session_id'):
@@ -407,8 +398,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         response.delete_cookie("jr_session")
         return response
 
-    @app.get("/join/{token}")
-    async def join_page(request: Request, token: str):
+    @read_page("/join/{token}")
+    def join_page(request: Request, token: str):
         with Store(db_path) as store:
             invite = accounts.invitation(store,token_hash=digest(token))
         if not invite:
@@ -420,8 +411,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return response
 
     @app.post("/join/{token}")
-    async def join(request: Request, token: str):
-        data = await form(request, False)
+    def join(request: Request, token: str, data=Depends(forms.anonymous_password)):
         with Store(db_path) as store:
             exists=accounts.invitation(store,token_hash=digest(token))
         if not exists:
@@ -518,9 +508,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return opportunity_page(request, shortlist=True)
 
     @app.post('/jobs/{job_id}/state')
-    async def quick_status(request: Request,job_id:int):
+    def quick_status(request: Request,job_id:int, data=Depends(forms.authenticated)):
         user=auth(request)
-        data=await form(request)
         state=str(data.get('state',''))
         expected=str(data.get('expected',''))
         if state not in JOB_STATES or expected not in JOB_STATES:
@@ -610,8 +599,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
 
     @app.post('/companies/{company_id}/notes')
     @app.post('/companies/{company_id}/notes/{note_id}')
-    async def save_company_note(request: Request, company_id: int, note_id: int | None = None):
-        user=auth(request);data=await form(request)
+    def save_company_note(request: Request, company_id: int, note_id: int | None = None, data=Depends(forms.authenticated)):
+        user=auth(request)
         note_id=request.path_params.get('note_id')
         if data.get('action','save') not in {'save','delete'}:
             raise HTTPException(400,'Choose a note action.')
@@ -631,8 +620,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         target=target.partition('#')[0]
         return RedirectResponse(target+('&' if '?' in target else '?')+'saved=1#company-notes',303)
 
-    @app.get("/jobs/{job_id}/evaluations/{evaluation_id}")
-    async def evaluation_history(request: Request, job_id: int, evaluation_id: int):
+    @read_page("/jobs/{job_id}/evaluations/{evaluation_id}")
+    def evaluation_history(request: Request, job_id: int, evaluation_id: int):
         user = auth(request)
         with Store(db_path) as store:
             row = store.db.execute("SELECT result_json,config_json,created_at,run_id,input_hash FROM evaluations WHERE id=? AND job_id=? AND user_id=?", (evaluation_id, job_id, user["id"])).fetchone()
@@ -640,8 +629,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             raise HTTPException(404, "Assessment not found")
         return JSONResponse({"assessment": json.loads(row["result_json"]), "configuration": json.loads(row["config_json"]), "created_at": row["created_at"], "run_id": row["run_id"], "input_hash": row["input_hash"]})
 
-    @app.get('/jobs/{job_id}/evaluations/{evaluation_id}/view')
-    async def assessment_page(request:Request,job_id:int,evaluation_id:int):
+    @read_page('/jobs/{job_id}/evaluations/{evaluation_id}/view')
+    def assessment_page(request:Request,job_id:int,evaluation_id:int):
         user=auth(request)
         with Store(db_path) as store:
             row=store.db.execute('SELECT e.*,j.title,j.company FROM evaluations e JOIN jobs j ON j.id=e.job_id WHERE e.id=? AND e.job_id=? AND e.user_id=?',(evaluation_id,job_id,user['id'])).fetchone()
@@ -651,9 +640,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return render(request,'assessment.html',record=dict(row),assessment=json.loads(row['result_json']),criteria={c['id']:c for c in config.get('criteria',[])},job_id=job_id)
 
     @app.post("/jobs/{job_id}")
-    async def feedback(request: Request, job_id: int):
+    def feedback(request: Request, job_id: int, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
         state = str(data.get("state", "new"))
         if state not in JOB_STATES:
             raise HTTPException(400, "Invalid state")
@@ -745,10 +733,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     @app.post('/weights')
     @app.post('/preferences/{section}')
     @app.post("/preferences")
-    async def save_preferences(request: Request):
+    def save_preferences(request: Request, data=Depends(forms.authenticated)):
         user = auth(request)
         section = preference_section(request)
-        data = await form(request)
         from job_radar.platform import search_preferences
         request.state.preference_form=data
         action=str(data.get('action','save'))
@@ -756,7 +743,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             from job_radar.platform.destination_locations import edit
             try:request.state.preference_form=edit(data,action)
             except ValueError as exc:raise HTTPException(400,str(exc)) from None
-            return await run_in_threadpool(preference_page,request)
+            return preference_page(request)
         if section=='location' and data.get('location_editor_version')=='2' and action!='save':
             from job_radar.platform import locations
             try:
@@ -772,7 +759,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 for mode in ('hybrid','onsite'):
                     if row[mode]:draft[f'office_{i}_{mode}']='on'
             request.state.preference_form=draft
-            return await run_in_threadpool(preference_page,request)
+            return preference_page(request)
         if section=='location' and action!='save':
             with Store(db_path) as store:current=store.settings(user['id'])
             draft=search_preferences.form_draft(current,data,section)
@@ -784,7 +771,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 draft['locations'].pop(index)
             else:raise HTTPException(400,'Keep between one and five location rules.')
             request.state.collection_draft=draft
-            return await run_in_threadpool(preference_page,request)
+            return preference_page(request)
         with Store(db_path) as store, store.db:
             # Merge only this section under a short lock, so separate pages do
             # not overwrite each other's settings or concurrent criterion edits.
@@ -850,8 +837,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     from job_radar.web.location_routes import install as install_locations
     install_locations(app,auth)
 
-    @app.get('/setup')
-    async def setup_page(request:Request):
+    @read_page('/setup')
+    def setup_page(request:Request):
         user=auth(request)
         with Store(db_path) as store:
             settings=store.settings(user['id']).model_dump()
@@ -862,15 +849,14 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return render(request,'setup.html',settings=settings,credentials=credentials,document=document)
 
     @app.post('/setup')
-    async def finish_setup(request:Request):
+    def finish_setup(request:Request, data=Depends(forms.authenticated)):
         user=auth(request)
-        data=await form(request)
-        with Store(db_path) as store:
+        with Store(db_path) as store,store.db:
+            store.db.execute('BEGIN IMMEDIATE')
             values=store.settings(user['id']).model_dump()
             settings=update_profile(values,data,setup=True)
             store.save_settings(user['id'],settings)
-            with store.db:
-                store.db.execute('INSERT INTO workspace_state (user_id,setup_complete) VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET setup_complete=1',(user['id'],))
+            store.db.execute('INSERT INTO workspace_state (user_id,setup_complete) VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET setup_complete=1',(user['id'],))
         return RedirectResponse('/connections?section=keys&saved=1',303)
 
     def criteria_catalog(settings):
@@ -878,8 +864,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         # defaults stay disabled until this owner explicitly enables them.
         return {c.id:c for c in Settings(profile_version=settings.profile_version,location_setup=settings.location_setup).criteria}
 
-    @app.get("/criteria")
-    async def criteria_page(request: Request):
+    @read_page("/criteria")
+    def criteria_page(request: Request):
         user = auth(request)
         with Store(db_path) as store:
             settings = store.settings(user["id"])
@@ -897,11 +883,11 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                       editing_id=editing_id,criterion_draft=criterion_draft)
 
     @app.post('/criteria/{criterion_id}/toggle')
-    async def toggle_criterion(request:Request,criterion_id:str):
-        user=auth(request);data=await form(request)
+    def toggle_criterion(request:Request,criterion_id:str, data=Depends(forms.authenticated)):
+        user=auth(request)
         if data.get('enabled') not in {'on','off'}:
             raise HTTPException(400,'Choose whether to enable or disable this criterion.')
-        with Store(db_path) as store:
+        with Store(db_path) as store,store.db:
             store.db.execute('BEGIN IMMEDIATE')
             settings=store.settings(user['id'])
             existing=next((c for c in settings.criteria if c.id==criterion_id),None)
@@ -919,10 +905,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return RedirectResponse('/criteria?saved=1#criterion-'+criterion_id,303)
 
     @app.post("/criteria/{criterion_id}")
-    async def save_criterion(request: Request, criterion_id: str):
+    def save_criterion(request: Request, criterion_id: str, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
-        with Store(db_path) as store:
+        with Store(db_path) as store,store.db:
             store.db.execute('BEGIN IMMEDIATE')
             settings = store.settings(user["id"])
             catalog=criteria_catalog(settings)
@@ -951,8 +936,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             store.save_settings(user["id"], settings)
         return RedirectResponse("/criteria?saved=1", 303)
 
-    @app.get("/connections")
-    async def connections(request: Request):
+    @read_page("/connections")
+    def connections(request: Request):
         user = auth(request)
         with Store(db_path) as store:
             settings, credentials = store.settings(user["id"]), store.secret_status(user["id"])
@@ -1001,9 +986,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return render(request, "connections.html", settings=values,schedule=schedule,schedule_reasons=scheduling.REASONS, credentials=credentials,checks=checks,pending_link=pending_link,section=section,command_status=command_status,email_verified=email_verified,email_available=email_available, openrouter_models=OPENROUTER_MODELS, openrouter_jev_models=OPENROUTER_JEV_MODELS, unavailable_text_models=UNAVAILABLE_TEXT_MODELS)
 
     @app.post("/connections/credentials/{kind}")
-    async def credential(request: Request, kind: str):
+    def credential(request: Request, kind: str, data=Depends(forms.authenticated_password)):
         user = auth(request)
-        data = await form(request)
         if kind not in SECRET_KINDS:
             raise HTTPException(404, "Connection not found")
         recent_auth(request,data)
@@ -1021,30 +1005,36 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return RedirectResponse("/connections?section=keys&saved=1", 303)
 
     @app.post('/connections/check/{kind}')
-    async def check_connection(request:Request,kind:str):
+    async def check_connection(request:Request,kind:str, data=Depends(forms.authenticated_password)):
         user=auth(request)
-        data=await form(request)
         if kind not in {'openrouter','telegram'}:
             raise HTTPException(404,'Connection not found')
-        recent_auth(request,data)
-        with Store(db_path) as store:
-            token=store.secret(user['id'],kind,vault)
-            updated=store.secret_status(user['id']).get(kind)
+        def load():
+            recent_auth(request,data)
+            with Store(db_path) as store:
+                token=store.secret(user['id'],kind,vault)
+                updated=store.secret_status(user['id']).get(kind)
+            return token,updated
+        token,updated=await run_in_threadpool(load)
         if not token:
             raise HTTPException(400,'Save your credential before checking it.')
         result=await connection_api.check(kind,token,app.state.connection_transport)
-        with Store(db_path) as store,store.db:
-            if store.secret_status(user['id']).get(kind)==updated:
-                store.db.execute('INSERT INTO connection_checks VALUES (?,?,?,?,?) ON CONFLICT(user_id,kind) DO UPDATE SET secret_updated_at=excluded.secret_updated_at,status=excluded.status,checked_at=excluded.checked_at',(user['id'],kind,updated,result['status'],now()))
+        def save():
+            with Store(db_path) as store,store.db:
+                if store.secret_status(user['id']).get(kind)==updated:
+                    store.db.execute('INSERT INTO connection_checks VALUES (?,?,?,?,?) ON CONFLICT(user_id,kind) DO UPDATE SET secret_updated_at=excluded.secret_updated_at,status=excluded.status,checked_at=excluded.checked_at',(user['id'],kind,updated,result['status'],now()))
+        await run_in_threadpool(save)
         return RedirectResponse('/connections?section=keys&checked=1',303)
 
     @app.post('/connections/telegram/link')
-    async def link_telegram(request:Request):
+    async def link_telegram(request:Request, data=Depends(forms.authenticated_password)):
         user=auth(request)
-        data=await form(request)
-        recent_auth(request,data)
-        with Store(db_path) as store:
-            token=store.secret(user['id'],'telegram',vault)
+        def load():
+            recent_auth(request,data)
+            with Store(db_path) as store:
+                token=store.secret(user['id'],'telegram',vault)
+            return token
+        token=await run_in_threadpool(load)
         if not token:
             raise HTTPException(400,'Save your Telegram bot token first.')
         result=await connection_api.check('telegram',token,app.state.connection_transport)
@@ -1052,24 +1042,24 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             raise HTTPException(400,'Telegram could not verify this bot. Check its saved token and try again.')
         code=secrets.token_urlsafe(32)
         stamp=time.time()
-        with Store(db_path) as store,store.db:
-            if store.secret(user['id'],'telegram',vault)!=token:
-                raise HTTPException(409,'The bot token changed. Start linking again.')
-            store.db.execute('INSERT INTO telegram_links VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET bot_key=excluded.bot_key,code_hash=excluded.code_hash,created_at=excluded.created_at,expires_at=excluded.expires_at',(user['id'],digest(token),digest(code),stamp,stamp+600))
-        return render(request,'telegram_link.html',telegram_url='https://t.me/'+result['username']+'?start='+code)
+        def save():
+            with Store(db_path) as store,store.db:
+                if store.secret(user['id'],'telegram',vault)!=token:
+                    raise HTTPException(409,'The bot token changed. Start linking again.')
+                store.db.execute('INSERT INTO telegram_links VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET bot_key=excluded.bot_key,code_hash=excluded.code_hash,created_at=excluded.created_at,expires_at=excluded.expires_at',(user['id'],digest(token),digest(code),stamp,stamp+600))
+        await run_in_threadpool(save)
+        return await run_in_threadpool(render,request,'telegram_link.html',telegram_url='https://t.me/'+result['username']+'?start='+code)
 
     @app.post('/connections/telegram/link/cancel')
-    async def cancel_telegram_link(request:Request):
+    def cancel_telegram_link(request:Request, data=Depends(forms.authenticated)):
         user=auth(request)
-        await form(request)
         with Store(db_path) as store,store.db:
             store.db.execute('DELETE FROM telegram_links WHERE user_id=?',(user['id'],))
         return RedirectResponse('/connections?section=telegram&saved=1',303)
 
     @app.post('/connections/schedule')
-    async def save_schedule(request:Request):
+    def save_schedule(request:Request, data=Depends(forms.authenticated_password)):
         user=auth(request)
-        data=await form(request)
         enabled=data.get('enabled')=='on'
         try:days=int(str(data.get('interval_days','')))
         except ValueError:raise HTTPException(400,'Choose an interval from 1 to 365 days.')
@@ -1082,39 +1072,46 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
 
     @app.post("/connections")
     @app.post('/connections/{section}')
-    async def save_connections(request: Request,section:str='all'):
+    def save_connections(request: Request,section:str='all', data=Depends(forms.authenticated_password)):
         user = auth(request)
-        data = await form(request)
-        with Store(db_path) as store:
-            values = store.settings(user["id"]).model_dump()
-            before=dict(values)
-            groups={'ai':{'screening','openrouter_model','openrouter_jev_model','summaries','auto_reject','run_budget','monthly_budget','max_jobs','collection_limit','reject_threshold'},'queue':{'queue_fresh_days','queue_max_age_days','queue_backlog_percent'},'telegram':{'telegram_chat','telegram_command_user','telegram_commands_enabled'},'notifications':{'email_enabled','telegram_enabled','notification_min','notification_limit','notify_review','notify_quiet'}}
-            if section not in {*groups,'all'}:
-                raise HTTPException(404,'Settings section not found')
-            allowed=set().union(*groups.values()) if section=='all' else groups[section]
-            # Older Telegram pages submitted shared digest preferences here.
-            legacy_notifications=section=='telegram' and 'notification_min' in data
-            if legacy_notifications:allowed|=groups['notifications']-{'email_enabled'}
-            elif section=='telegram':allowed|=(groups['notifications']-{'email_enabled'})&set(data)
+        groups={'ai':{'screening','openrouter_model','openrouter_jev_model','summaries','auto_reject','run_budget','monthly_budget','max_jobs','collection_limit','reject_threshold'},'queue':{'queue_fresh_days','queue_max_age_days','queue_backlog_percent'},'telegram':{'telegram_chat','telegram_command_user','telegram_commands_enabled'},'notifications':{'email_enabled','telegram_enabled','notification_min','notification_limit','notify_review','notify_quiet'}}
+        if section not in {*groups,'all'}:
+            raise HTTPException(404,'Settings section not found')
+        allowed=set().union(*groups.values()) if section=='all' else groups[section].copy()
+        if section=='telegram':
+            allowed |= (groups['notifications']-{'email_enabled'}) if 'notification_min' in data else (groups['notifications']-{'email_enabled'}) & set(data)
+
+        def merge(current):
+            before=current.model_dump()
+            values=dict(before)
             for key in allowed:
                 if key=='email_enabled' and section!='notifications' and key not in data:continue
-                if section=='telegram' and key in {'telegram_chat','telegram_command_user'} and data.get('update_destination')!='on':
-                    continue
+                if section=='telegram' and key in {'telegram_chat','telegram_command_user'} and data.get('update_destination')!='on':continue
                 values[key]=data.get(key)=='on' if isinstance(before[key],bool) else data.get(key,values[key])
             settings=Settings.model_validate(values)
-            if settings.run_budget>before['run_budget'] or settings.monthly_budget>before['monthly_budget'] or any(settings.model_dump()[k]!=before[k] for k in ['telegram_chat','telegram_command_user','telegram_commands_enabled']):
-                recent_auth(request,data)
+            sensitive=settings.run_budget>current.run_budget or settings.monthly_budget>current.monthly_budget or any(settings.model_dump()[k]!=before[k] for k in ['telegram_chat','telegram_command_user','telegram_commands_enabled'])
+            return settings,sensitive
+
+        # Verify passwords before taking a write lock, then merge again from
+        # live settings under that lock (a CV upload may have completed meanwhile).
+        with Store(db_path) as store:
+            _,sensitive=merge(store.settings(user['id']))
+        if sensitive:recent_auth(request,data)
+        with Store(db_path) as store,store.db:
+            store.db.execute('BEGIN IMMEDIATE')
+            settings,sensitive=merge(store.settings(user['id']))
+            if sensitive and time.time()-(user.get('authenticated_at') or 0)>sessions.RECENT_AUTH:
+                raise HTTPException(428,'Settings changed. Confirm your password and submit again.')
             if settings.email_enabled:
                 owner=store.db.execute('SELECT email,email_verified_at FROM users WHERE id=?',(user['id'],)).fetchone()
                 if not owner or not owner['email_verified_at']:
                     raise HTTPException(400,'Verify your sign-in email before enabling email notifications.')
                 mail.mailbox(owner['email'])
-            store.save_settings(user["id"], settings)
+            store.save_settings(user['id'],settings)
             if settings.email_enabled and section in {'all','notifications'} and data.get('email_enabled')=='on':
-                with store.db:store.db.execute('DELETE FROM email_opt_outs WHERE user_id=?',(user['id'],))
+                store.db.execute('DELETE FROM email_opt_outs WHERE user_id=?',(user['id'],))
             if not settings.email_enabled:
-                with store.db:
-                    store.db.execute("UPDATE email_deliveries SET status='cancelled',updated_at=? WHERE user_id=? AND status='queued'",(now(),user['id']))
+                store.db.execute("UPDATE email_deliveries SET status='cancelled',updated_at=? WHERE user_id=? AND status='queued'",(now(),user['id']))
         target_section=('notifications' if any(key in data for key in groups['notifications']) else 'telegram' if any(key in data for key in groups['telegram']) else 'ai') if section=='all' else section
         return RedirectResponse('/connections?section='+target_section+'&saved=1',303)
 
@@ -1140,9 +1137,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             running=any(r['status'] in {'queued','running','cancel_requested'} for r in histories.get('runs',{}).get('rows',[])))
 
     @app.post("/runs")
-    async def start_run(request: Request):
+    def start_run(request: Request, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
         target_text=str(data.get('job_id',''))
         if target_text and (not target_text.isascii() or not target_text.isdigit() or len(target_text)>10):
             raise HTTPException(400,'Invalid vacancy')
@@ -1166,8 +1162,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 run_id=active[0]
         return RedirectResponse('/runs/'+run_id,303)
 
-    @app.get("/runs/{run_id}")
-    async def run_detail(request: Request, run_id: str):
+    @read_page("/runs/{run_id}")
+    def run_detail(request: Request, run_id: str):
         user = auth(request)
         with Store(db_path) as store:
             raw = store.db.execute("SELECT * FROM app_runs WHERE id=? AND user_id=?", (run_id, user["id"])).fetchone()
@@ -1208,17 +1204,15 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                       criteria={c["id"]: c for c in historical.get("criteria", []) if isinstance(c, dict) and isinstance(c.get("id"), str)})
 
     @app.post("/runs/{run_id}/cancel")
-    async def cancel_run(request: Request, run_id: str):
+    def cancel_run(request: Request, run_id: str, data=Depends(forms.authenticated)):
         user = auth(request)
-        await form(request)
         with Store(db_path) as store, store.db:
             store.db.execute("UPDATE app_runs SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancel_requested' END,ended_at=CASE WHEN status='queued' THEN ? ELSE ended_at END WHERE id=? AND user_id=? AND status IN ('queued','running')", (now(),run_id,user["id"]))
         return RedirectResponse("/runs", 303)
 
     @app.post("/deliveries/{delivery_id}/retry")
-    async def retry_delivery(request: Request, delivery_id: int):
+    def retry_delivery(request: Request, delivery_id: int, data=Depends(forms.authenticated)):
         user = auth(request)
-        data = await form(request)
         with Store(db_path) as store:
             allowed = ["failed", "queued", "uncertain"] if data.get("accept_duplicate") == "on" else ["failed", "queued"]
             row = store.db.execute("SELECT d.status,r.status AS run_status FROM deliveries d JOIN app_runs r ON r.id=d.run_id WHERE d.id=? AND d.user_id=?", (delivery_id, user["id"])).fetchone()
@@ -1228,9 +1222,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return RedirectResponse("/runs", 303)
 
     @app.post('/email-deliveries/{identity}/retry')
-    async def retry_digest_email(request:Request,identity:str):
+    def retry_digest_email(request:Request,identity:str, data=Depends(forms.authenticated)):
         user=auth(request)
-        data=await form(request)
         with Store(db_path) as store:
             row=store.db.execute('SELECT run_id FROM email_deliveries WHERE id=? AND user_id=?',(identity,user['id'])).fetchone()
             if not row:raise HTTPException(404,'Email delivery not found')
@@ -1251,17 +1244,16 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return JSONResponse([{k: j[k] for k in ["id", "public_slug", "title", "company", "url", "state", "notes", "labels", "overrides", "company_marks", "effective_overrides", "assessment", "ranking", "stale", "application"]} |
             {'company_notes':[n for n in entries if j['company_record'] and n['company_id']==j['company_record']['id']]} for j in jobs], headers={"Content-Disposition": 'attachment; filename="job-radar.json"'})
 
-    @app.get("/account")
-    async def account(request: Request):
+    @read_page("/account")
+    def account(request: Request):
         user = auth(request)
         with Store(db_path) as store:
             devices=sessions.devices(store,user['id'])
         return render(request, "account.html",devices=devices)
 
     @app.post('/account/sessions/revoke')
-    async def revoke_session(request: Request):
+    def revoke_session(request: Request, data=Depends(forms.authenticated_password)):
         user=auth(request)
-        data=await form(request)
         recent_auth(request,data)
         with Store(db_path) as store:
             if data.get('device_id'):
@@ -1271,9 +1263,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return RedirectResponse('/account?saved=1',303)
 
     @app.post("/account/password")
-    async def change_password(request: Request):
+    def change_password(request: Request, data=Depends(forms.authenticated_password)):
         user = auth(request)
-        data = await form(request)
         if not user['password_enabled']:
             recent_auth(request,data)
         with Store(db_path) as store:
@@ -1292,9 +1283,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         return response
 
     from job_radar.web.workspace_routes import install as install_workspace
-    install_workspace(app,db_path,vault,render,form,auth,recent_auth,read_page)
+    install_workspace(app,forms,db_path,vault,render,auth,recent_auth,read_page)
     from job_radar.web.application_routes import install as install_applications
     install_applications(app,db_path,render,form,auth,detail,read_page)
     from job_radar.web.auth_routes import install
-    admin_page=install(app,db_path,vault,google_config,render,form,auth,recent_auth,session_response)
+    admin_page=install(app,forms,db_path,vault,google_config,render,auth,recent_auth,session_response,read_page)
     return app

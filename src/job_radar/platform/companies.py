@@ -24,11 +24,6 @@ FIELDS = {
     'culture_rating': 'Workplace culture rating',
 }
 RATINGS = {'overall_rating', 'career_rating', 'management_rating', 'balance_rating', 'compensation_rating', 'culture_rating'}
-RATING_NAMES = {'company_engineering': 'Engineering quality', 'company_career': 'Career value',
-                'company_compensation': 'Compensation reputation', 'company_prestige': 'Prestige'}
-RESTRICTED_DOMAINS = ('kununu.com', 'glassdoor.com', 'glassdoor.de', 'glassdoor.co.uk', 'glassdoor.fr',
-                      'glassdoor.at', 'glassdoor.ca', 'linkedin.com', 'opencorporates.com',
-                      'indeed.com', 'indeed.de', 'indeed.co.uk', 'comparably.com', 'levels.fyi')
 
 
 def public_url(value):
@@ -55,9 +50,6 @@ def host_of(url):
     return urlsplit(url).hostname.removeprefix('www.').lower().rstrip('.')
 
 
-def official_website(value):
-    parts = urlsplit(public_url(value))
-    return urlunsplit((parts.scheme, parts.netloc, '/', '', ''))
 
 
 def same_domain(url, website):
@@ -65,9 +57,6 @@ def same_domain(url, website):
     return host == domain or host.endswith('.' + domain)
 
 
-def restricted(url):
-    host = host_of(url)
-    return any(host == domain or host.endswith('.' + domain) for domain in RESTRICTED_DOMAINS) or 'glassdoor.' in host
 
 
 class Observation(BaseModel):
@@ -281,23 +270,3 @@ def link_job(store, user_id, job_id, company_id, product_id=None):
     with store.db:
         store.db.execute('''INSERT INTO company_job_links VALUES (?,?,?,?) ON CONFLICT(user_id,job_id)
             DO UPDATE SET company_id=excluded.company_id,product_id=excluded.product_id''', (user_id, job_id, company_id, product_id))
-
-
-def listing(store, user_id, settings, query=''):
-    rows = store.db.execute('''SELECT c.*,(SELECT COUNT(*) FROM jobs j WHERE j.company=c.source_name
-            OR j.company IN (SELECT source_name FROM company_aliases WHERE company_id=c.id)) AS jobs
-        FROM companies c LEFT JOIN company_marks m ON m.company_id=c.id AND m.user_id=?
-        WHERE (source_name LIKE ? OR c.id IN (SELECT company_id FROM company_aliases WHERE source_name LIKE ?)
-            OR m.labels_json LIKE ? OR m.notes LIKE ?)
-            AND NOT EXISTS (SELECT 1 FROM company_aliases a WHERE a.source_name=c.source_name AND a.company_id<>c.id)
-        ORDER BY jobs DESC,source_name''', (user_id, *(['%'+query+'%'] * 4)))
-    items = []
-    for row in rows:
-        company = dict(row)
-        company['marks'] = marks(store, user_id, company['id'])
-        observations = visible_observations(store, user_id, company['id'])
-        company['summary'] = next((o['text'] for o in observations if o['field'] == 'description' and not o['public'] and not o['stale']), '')
-        company['products'] = [p for p in visible_products(store, user_id, company['id']) if not p['public']]
-        company['notes_count'] = sum(not o['public'] for o in observations)
-        items.append(company)
-    return items

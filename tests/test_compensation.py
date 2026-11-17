@@ -47,6 +47,53 @@ def test_rule_and_ai_results_use_the_same_target_rule_and_zero_disables_it(row):
     assert any(c['id'] == 'compensation_fit' for c in score(ai.model_dump(), settings, {'compensation_fit': 7})['components'])
 
 
+@pytest.mark.parametrize('text,expected', [
+    ('Annual base salary: EUR 100,000–140,000 plus bonus and equity.', 10),
+    ('Base salary: 100.000–140.000 EUR per year.', 10),
+    ('Jährliches Grundgehalt: 100.000–140.000 EUR.', 10),
+    ('Annual base salary: EUR 80–100k.', 0),
+    ('Annual base salary: EUR 130000.', 10),
+    ('Annual base salary: EUR 100000.', 0),
+    ('Annual base salary: USD 100000–140000.', None),
+    ('Annual total compensation: EUR 100000–140000.', None),
+    ('Salary: EUR 100000–140000 per year.', None),
+    ('Base salary: EUR 10000 per month.', None),
+    ('Annual base salary: EUR 10000 per month.', None),
+    ('Annual base salary: EUR 100000–140000 for B2B contractors.', None),
+    ('Annual base salary: EUR 100000 (up to EUR 140000).', None),
+    ('Annual base salary: EUR 100000 or more.', None),
+    ('Minimum annual base salary: EUR 100000.', None),
+    ('Annual base salary: EUR 100000–USD 140000.', None),
+    ('Not an annual base salary: EUR 140000.', None),
+    ('Annual base salary: EUR 100000. Annual base salary: EUR 140000.', None),
+])
+def test_real_ingested_posting_pay_is_cited_and_ambiguous_pay_stays_unknown(payload, repo, text, expected):
+    from job_radar.models import WireJob
+    from job_radar.ingestion.normalize import normalize
+    payload['description'] = '<p>' + text + '</p>'
+    row = normalize(WireJob.model_validate(payload), payload)
+    ident, _ = repo.upsert(row, 'S01')
+    job = dict(repo.db.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone())
+    assert job['salary_kind'] != 'base'
+    settings = Settings(salary_min=120000)
+    passages = context(job, settings, [])['passages']
+    ai = validated(Assessment(), settings, passages)
+    for result in (rule_assessment(job, settings), ai):
+        finding = next(f for f in result.findings if f.criterion_id == 'compensation_fit')
+        assert finding.value == expected
+        if expected is not None:
+            assert finding.evidence and finding.evidence[0].startswith(('p1', '[p1]'))
+
+
+def test_pay_claim_crossing_passage_boundaries_cites_both_parts(row):
+    settings = Settings(salary_min=120000)
+    job = row | {'description': 'x '*590+'Annual base salary: EUR 100000–140000 per year.'}
+    result = validated(Assessment(), settings, context(job, settings, [])['passages'])
+    finding = next(f for f in result.findings if f.criterion_id == 'compensation_fit')
+    assert finding.value == 10
+    assert [e[:4] for e in finding.evidence] == ['[p1]', '[p2]']
+
+
 @pytest.mark.parametrize('refs,expected', [([], 'unknown'), (['p0'], 'unknown'), (['c1'], 'unknown'), (['p999'], 'unknown'), (['p1'], 'yes')])
 def test_benefit_flags_need_direct_posting_evidence(row, refs, expected):
     settings = Settings()

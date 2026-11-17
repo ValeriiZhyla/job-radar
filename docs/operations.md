@@ -45,9 +45,11 @@ uv sync --frozen
 uv run --offline --frozen pytest -q
 uv build
 # Optional local browser check:
-uv run playwright install chromium
+uv run playwright install chromium webkit
 RUN_BROWSER=1 uv run pytest -q -m browser
 ```
+
+CI runs functional browser workflows with `-m 'browser and not benchmark'` and the timing check with `-m benchmark` on a separate runner. Run timing checks without competing test processes when comparing the recorded latency thresholds.
 
 Regular tests use mocked HTTP and temporary databases. Dashboard coverage includes access checks, tenant isolation, CSRF/origin protection, write-only encrypted secrets, invitation/password flows, cache reuse, provider validation, atomic budgets and delivery deduplication/uncertainty. Browser checks use a temporary local server and test-only accounts, never production credentials. Coverage includes parsing, query construction, ignored filters/values, retry and pacing behavior, pagination, upserts, deduplication, associations, transaction rollback, closure safety, classification, reclassification, migrations, backup reopen and reporting. The optional live smoke test makes one public search request:
 

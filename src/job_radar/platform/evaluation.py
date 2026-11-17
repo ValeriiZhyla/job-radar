@@ -9,12 +9,12 @@ from pydantic import ValidationError
 from job_radar.config import Profile
 from job_radar.filtering.classifier import VERSION, classify
 from job_radar.platform.models import Assessment, BenefitFlag, Finding, Settings, fingerprint, neutral_requirement
-from job_radar.platform.compensation import BENEFIT_INSTRUCTIONS, base_target
+from job_radar.platform.compensation import BENEFIT_INSTRUCTIONS, target_with_evidence
 from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
 from job_radar.platform.provider_protocol import bounded_response, metadata, object_json, schema_metadata, ResponseTooLarge, ResponseEncodingError
 
-EVALUATOR_VERSION = "3.8.0"
-SCREENING_VERSION = "2.8.0"
+EVALUATOR_VERSION = "3.9.0"
+SCREENING_VERSION = "2.9.0"
 MAX_OUTPUT = 6000
 JEV_INPUT_PRICE = .042
 PRODUCT_CAUTION_INSTRUCTIONS = "Does the product or problem explicitly described for this position overlap the candidate's product_anti_interests? Return product_caution yes only for a supported overlap, no for an identified product clearly outside those concerns, otherwise unknown. Company names, reputation or unrelated products alone cannot establish this position's product. Cite direct product evidence. Anti-interests are a human-review signal, never an unmet requirement or a reason to skip the brief, reject or automatically exclude a position. Keep positive product-interest ratings separate."
@@ -133,8 +133,9 @@ def rule_assessment(job: dict, settings: Settings) -> Assessment:
     for c in settings.active_criteria():
         if c.enabled:
             if c.id == 'compensation_fit' and c.kind == 'rating':
-                pay = base_target(job, settings.salary_min, settings.currency)
-                findings.append(Finding(criterion_id=c.id, **pay, evidence=['p0'] if pay['value'] is not None else []))
+                passages = {f'p{i//1200+1}': job['description'][i:i+1200] for i in range(0, min(len(job['description']), 48000), 1200)}
+                pay, refs = target_with_evidence(job, passages, settings.salary_min, settings.currency)
+                findings.append(Finding(criterion_id=c.id, **pay, evidence=refs))
                 continue
             value = values.get(c.id)
             findings.append(Finding(criterion_id=c.id, value=value, confidence=.99 if value not in {None, "unknown"} else 0,
@@ -198,11 +199,11 @@ def validated(assessment: Assessment, settings: Settings, passages: dict) -> Ass
             f.value, f.confidence = None, 0
             f.reason = 'No direct posting passage supports the advertised technical stack or scope.'
         if c.id == 'compensation_fit':
-            pay = base_target(metadata, settings.salary_min, settings.currency)
+            pay, pay_refs = target_with_evidence(metadata, passages, settings.salary_min, settings.currency)
             if c.kind == 'rating' or pay['value'] is None:
                 f.value, f.confidence, f.reason = pay['value'], pay['confidence'], pay['reason']
                 if pay['value'] is not None:
-                    ids = ['p0']
+                    ids = pay_refs
         if c.id == "product_interest" and not settings.product_interests.strip():
             f.value, f.confidence = None, 0
             f.reason = "Add your product interests in Preferences to enable this rating."

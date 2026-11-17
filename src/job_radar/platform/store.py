@@ -4,6 +4,7 @@ import secrets
 import time
 import uuid
 from datetime import UTC, datetime
+from contextlib import nullcontext
 
 from job_radar.platform.models import Settings
 from job_radar.platform.provider_protocol import Diagnostic
@@ -17,7 +18,9 @@ class Store(Repository):
         return Settings.model_validate_json(row[0]) if row else Settings()
 
     def save_settings(self, user_id: str, settings: Settings):
-        with self.db:
+        # A connection context manager commits even inside another context.
+        # Join a caller's transaction so related settings/state writes stay atomic.
+        with nullcontext() if self.db.in_transaction else self.db:
             self.db.execute("INSERT INTO user_settings VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET settings_json=excluded.settings_json,updated_at=excluded.updated_at",
                             (user_id, settings.model_dump_json(), now()))
 

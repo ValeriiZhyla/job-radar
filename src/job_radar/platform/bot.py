@@ -218,14 +218,15 @@ class BotAPIError(Exception):
 
 async def api(client, token, method, body):
     try:
-        response = await client.post(f"https://api.telegram.org/bot{token}/{method}", json=body)
-        if response.status_code != 200:
-            raise BotAPIError("polling_conflict" if response.status_code == 409 else "telegram_http_error")
-        data = response.json()
+        from job_radar.platform.telegram_transport import async_post, MAX_RESPONSE, MAX_POLL_RESPONSE
+        status, data = await async_post(client, f"https://api.telegram.org/bot{token}/{method}", body,
+                                       limit=MAX_POLL_RESPONSE if method == 'getUpdates' else MAX_RESPONSE)
+        if status != 200:
+            raise BotAPIError("polling_conflict" if status == 409 else "telegram_http_error")
         if not isinstance(data, dict) or data.get("ok") is not True:
             raise BotAPIError("invalid_response")
         return data["result"]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, TimeoutError):
         raise BotAPIError("network_or_response_error") from None
 
 

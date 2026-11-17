@@ -1,5 +1,4 @@
 import fcntl
-import os
 import signal
 import sqlite3
 import threading

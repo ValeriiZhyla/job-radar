@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
+from browser_helpers import reveal_navigation
 
 from job_radar.platform import applications as tracker
 from job_radar.platform.store import Store
@@ -54,7 +55,7 @@ def test_application_tracking_funnel_and_outcomes(platform, row, width):
         panel.get_by_role('button', name='Close application', exact=True).click()
         expect(panel.locator('.application-tags').get_by_text('Ghosted', exact=True)).to_be_visible()
         page.evaluate('window.__applicationNavigationMarker=1')
-        panel.get_by_role('link', name='Tracking', exact=False).click()
+        reveal_navigation(page, '/tracking').click()
         expect(page.get_by_role('heading', name='Tracking.', exact=True)).to_be_visible()
         assert page.evaluate('window.__applicationNavigationMarker')==1
         for view,label in [('active','In progress'),('ghosted','Ghosted'),('offer','Offer'),('insights','Insights')]:

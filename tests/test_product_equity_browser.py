@@ -65,7 +65,8 @@ def test_product_review_equity_preferences_and_search_setup(platform,width,engin
                 expect(page.get_by_text('Product overlaps your anti-interests.',exact=True)).to_be_visible()
             else:
                 expect(page.get_by_role('heading',name='Search setup.',exact=True)).to_be_visible()
-                assert 'One setup is active at a time' in page.content()
+                expect(page.get_by_role('heading', name='Current search', exact=True)).to_be_visible()
+                assert not page.locator('#search-advanced').evaluate('e=>e.open')
             for scale in ['100%','200%']:
                 page.evaluate('value=>document.documentElement.style.fontSize=value',scale)
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(path,width,scale)

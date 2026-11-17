@@ -184,6 +184,10 @@ function workspaceURL(value) {
   return /^(?:\/(?:companies(?:\/\d+)?|overview|searches|matches|tracking|applications|position-notes|preferences(?:\/(?:location|search|compensation|products|cv|experience|skills|target-role|education|filtering))?|weights|criteria|connections|account|setup|admin|jobs\/\d+(?:\/evaluations\/\d+\/view)?|runs(?:\/[0-9a-f-]{36})?)?)$/.test(url.pathname) ? url : null;
 }
 function route(url) { return url.pathname + url.search; }
+function currentWorkspace(next) {
+  return next.getElementById('main-content') && next.body.dataset.workspaceUser === owner &&
+    next.querySelector('meta[name="job-radar-ui"]')?.content === uiVersion;
+}
 function saveScroll() {
   if (owner) history.replaceState({...history.state, jrIndex: historyIndex, scroll: [scrollX, scrollY]}, '', location.href);
 }
@@ -330,7 +334,7 @@ async function navigate(value, options = {}) {
     if (result.full) { location.assign(result.full); return true; }
     const next = new DOMParser().parseFromString(result.html, 'text/html');
     const nextMain = next.getElementById('main-content');
-    if (!nextMain || next.body.dataset.workspaceUser !== owner || next.querySelector('meta[name="job-radar-ui"]')?.content !== uiVersion) { location.assign(result.url.href); return true; }
+    if (!currentWorkspace(next)) { location.assign(result.url.href); return true; }
     // A user can edit the current view while its replacement is in flight.
     if (editVersion !== acceptedEdits && [...dirtyForms].some(form => form !== options.ignoreForm) && !window.confirm('Unsaved changes on this page will be lost. Continue?')) {
       if (options.pop) { restoringHistory = true; history.go(historyIndex - options.index); }
@@ -403,6 +407,7 @@ async function refreshProgress() {
   if (dirtyForms.size) { scheduleRefresh(); return; }
   const epoch = viewEpoch;
   const controller = new AbortController(); refreshController = controller; refreshing = true;
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const response = await fetch(location.href, {signal: controller.signal, headers: {'X-Job-Radar-Refresh': '1'}, cache: 'no-store'});
     const html = await response.text();
@@ -410,8 +415,11 @@ async function refreshProgress() {
     if (new URL(response.url).pathname === '/login') {
       location.assign('/login?next=' + encodeURIComponent(location.pathname + location.search)); return;
     }
-    if (!response.ok) throw new Error('Progress unavailable');
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/html')) throw new Error('Progress unavailable');
     const next = new DOMParser().parseFromString(html, 'text/html');
+    if (new URL(response.url).origin !== location.origin || route(new URL(response.url)) !== route(new URL(location.href)) || !currentWorkspace(next)) {
+      clearPrefetches(); location.reload(); return;
+    }
     const expanded = new Map();
     document.querySelectorAll('[data-live]').forEach(block => {
       block.querySelectorAll('details').forEach((item, index) => {
@@ -435,7 +443,7 @@ async function refreshProgress() {
     });
     initializeView(); window.scrollTo(scroll); refreshDelay = 5000;
   } catch (_) { if (!controller.signal.aborted) refreshDelay = Math.min(refreshDelay * 2, 30000); }
-  finally { refreshing = false; scheduleRefresh(); }
+  finally { clearTimeout(timer); refreshing = false; refreshController = null; scheduleRefresh(); }
 }
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) scheduleRefresh(0);

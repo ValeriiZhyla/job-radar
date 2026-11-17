@@ -50,11 +50,13 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/platform/companies.py` | Legacy source-company identities/associations and retained evidence/marks compatibility; no dashboard research or relationship editing. |
 | `src/job_radar/platform/notes.py` | Owner-only plain company note lists, bounded text and atomic revision-guarded editing; position notes remain in `user_jobs`. |
 | `src/job_radar/platform/telegram.py` | Pure escaped Telegram HTML, bounded message pages, safe links and complete summaries. |
+| `src/job_radar/platform/telegram_transport.py` | Byte/time-bounded synchronous and async Telegram JSON transport; no implicit send retries. |
 | `src/job_radar/platform/bot.py` | Private command authorization, per-bot polling/cursors, atomic run/reply intents and web-entrypoint listener lifecycle. |
 | `src/job_radar/platform/email_verification.py` | Email-first ownership proofs, bounded durable intents, encrypted payloads and atomic password setup. |
 | `src/job_radar/platform/mail.py` | Operator SMTP configuration, TLS transport, verification/approval/digest MIME and durable approval notices. |
 | `src/job_radar/platform/worker.py` | Exclusive single-worker lock, heartbeat, run processing, independent single mail thread and interruption handling. |
 | `src/job_radar/web/` | FastAPI routes, authenticated server-rendered Jinja templates and local static assets. |
+| `src/job_radar/web/requests.py` | Actual-byte/deadline form bounds, field counts and bounded password admission for synchronous routes. |
 | `src/job_radar/web/auth_routes.py` | Public registration, optional Google callbacks/confirmation/linking and administrator admission UI. |
 | `src/job_radar/web/cv_routes.py` | Authenticated, CSRF-protected bounded multipart upload/replacement/removal; never parses documents in web. |
 | `src/job_radar/web/workspace_routes.py` | Personal searches, compact daily overview, anonymous password recovery and confirmed account deletion. |
@@ -227,9 +229,11 @@ Run from the repository root with `uv`. On the current VM it is also available a
 uv sync --frozen
 uv run job-radar ingest --dry-run
 uv run --offline --frozen pytest -q
-# Optional local browser flow after installing Chromium:
+# Optional local browser flow after installing Chromium and WebKit:
 RUN_BROWSER=1 uv run pytest -q -m browser
 ```
+
+Browser CI separates functional cases (`-m 'browser and not benchmark'`) from the isolated timing check (`-m benchmark`). Run timing checks without competing test processes.
 
 For relevant code changes, run the affected tests and required checks. Routine documentation edits need link/content checks, not live ingestion. AI and Telegram tests use mock transports; never consume real account credits or send messages as a routine test. Dashboard usage is in [docs/dashboard.md](docs/dashboard.md). Tests use mocks and temporary databases. A live smoke test is explicit: `RUN_LIVE_API=1 uv run pytest -q -m live`. Packaging check: `uv build`.
 
