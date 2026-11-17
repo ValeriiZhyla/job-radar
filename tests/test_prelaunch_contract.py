@@ -1,6 +1,8 @@
 """Current snapshots, failure atomicity and explicit pre-launch schema boundaries."""
 import json
 import sqlite3
+import runpy
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -13,6 +15,14 @@ from job_radar.platform.models import Settings
 from job_radar.platform.security import Vault
 from job_radar.platform.store import Store
 from test_dashboard import platform
+
+
+def test_schema_inventory_does_not_depend_on_filesystem_iteration_order(monkeypatch):
+    inventory = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'scripts/schema_inventory.py'))['inventory']
+    expected = inventory()
+    original = Path.rglob
+    monkeypatch.setattr(Path, 'rglob', lambda path, pattern: iter(reversed(list(original(path, pattern)))))
+    assert inventory() == expected
 
 
 @pytest.mark.parametrize('version',[None,0,2,'1',True])
