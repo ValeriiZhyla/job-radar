@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 import pytest
-from browser_helpers import reveal_navigation
+from browser_helpers import reveal_navigation, submit_native
 
 from job_radar.platform import applications as tracker
 from job_radar.platform.store import Store
@@ -41,20 +41,19 @@ def test_application_tracking_funnel_and_outcomes(platform, row, width):
         page.goto(origin+'/login')
         page.get_by_label('Email address').fill('alice@example.test')
         page.get_by_label('Password', exact=True).fill(PASSWORD)
-        page.get_by_role('button', name='Sign in', exact=True).click()
+        submit_native(page, page.get_by_role('button', name='Sign in', exact=True))
         page.goto(origin+'/jobs/1')
-        page.get_by_role('button', name='Mark applied', exact=True).click()
+        submit_native(page, page.get_by_role('button', name='Mark applied', exact=True))
         panel = page.locator('#application')
         expect(panel.get_by_role('heading', name='Application', exact=True)).to_be_visible()
-        panel.get_by_role('button', name='Interviewing', exact=True).click()
+        submit_native(page, panel.get_by_role('button', name='Interviewing', exact=True))
         expect(panel.locator('.application-tags').get_by_text('Interviewing', exact=True)).to_be_visible()
         panel.locator('details > summary.button').click()
         panel.get_by_label('Outcome', exact=True).select_option('ghosted')
         assert panel.get_by_label('Last stage reached').input_value()=='interviewing'
         panel.get_by_label('Reason (optional)', exact=True).fill('Recruiter stopped replying')
-        panel.get_by_role('button', name='Close application', exact=True).click()
+        submit_native(page, panel.get_by_role('button', name='Close application', exact=True))
         expect(panel.locator('.application-tags').get_by_text('Ghosted', exact=True)).to_be_visible()
-        page.wait_for_load_state('load')
         page.evaluate('window.__applicationNavigationMarker=1')
         reveal_navigation(page, '/tracking').click()
         expect(page.get_by_role('heading', name='Tracking.', exact=True)).to_be_visible()
@@ -74,12 +73,11 @@ def test_application_tracking_funnel_and_outcomes(platform, row, width):
         # Complete the offer flow with automatic, visible Offer-stage selection.
         page.goto(origin+'/jobs/1#application')
         panel=page.locator('#application')
-        panel.get_by_role('button',name='Reopen application',exact=True).click()
-        page.wait_for_load_state('load')
+        submit_native(page, panel.get_by_role('button',name='Reopen application',exact=True))
         panel.locator('details > summary.button').click()
         panel.get_by_label('Outcome',exact=True).select_option('offer_accepted')
         assert panel.get_by_label('Last stage reached').input_value()=='offer'
-        panel.get_by_role('button',name='Close application',exact=True).click()
+        submit_native(page, panel.get_by_role('button',name='Close application',exact=True))
         expect(panel.locator('.application-tags').get_by_text('Offer accepted',exact=True)).to_be_visible()
         panel.locator('details').evaluate_all('items=>items.forEach(item=>item.open=true)')
         for scale in ['100%','200%']:

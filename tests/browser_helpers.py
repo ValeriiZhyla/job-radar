@@ -1,4 +1,11 @@
-"""Navigate the grouped workspace through its visible disclosure controls."""
+"""Synchronize native forms and navigate visible workspace disclosures."""
+
+
+def submit_native(page, button):
+    """Wait for this native form's replacement document, including same-URL POSTs."""
+    page.wait_for_load_state('load')
+    with page.expect_event('load'):
+        button.click()
 
 
 def open_navigation_group(page, group):
