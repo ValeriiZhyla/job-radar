@@ -8,8 +8,8 @@ from job_radar.platform.compensation import base_target
 from job_radar.platform.evaluation import Evaluator, context, rule_assessment, validated
 from job_radar.platform.models import Assessment, BenefitFlag, Finding, Settings, score
 from job_radar.platform.security import Vault
-from job_radar.platform.service import inbox
-from job_radar.platform.service import record_result, save_evaluation
+from job_radar.platform.inbox import inbox
+from job_radar.platform.results import record_result, save_evaluation
 from job_radar.platform.store import Store
 from job_radar.storage.repository import now
 from job_radar.web.app import create_app

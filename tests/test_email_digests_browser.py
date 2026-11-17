@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from job_radar.platform import email_digests,mail
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from test_dashboard import platform,PASSWORD
 from test_email_digests import enable

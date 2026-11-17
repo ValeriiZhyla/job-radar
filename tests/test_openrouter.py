@@ -7,7 +7,7 @@ from job_radar.platform.models import Settings
 from job_radar.platform.evaluation import screening_key
 from job_radar.platform.providers import OPENROUTER_MODELS
 from job_radar.platform.security import Vault
-from job_radar.platform.service import inbox
+from job_radar.platform.inbox import inbox
 from job_radar.platform.store import Store
 from test_dashboard import platform, run_job
 

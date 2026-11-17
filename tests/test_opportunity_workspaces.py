@@ -9,7 +9,7 @@ import pytest
 from job_radar.platform import applications as tracker
 from job_radar.platform.evaluation import evaluation_key
 from job_radar.platform.models import Assessment, Finding
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from job_radar.web.navigation import destination, job_url

@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 from job_radar.platform.evaluation import Evaluator, context, evaluation_key, screening_key, validated
 from job_radar.platform.models import Assessment, BenefitFlag, Criterion, Finding, Settings, score
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
-from job_radar.platform.service import inbox
-from job_radar.platform.service import record_result, save_evaluation
+from job_radar.platform.run_execution import execute_run
+from job_radar.platform.inbox import inbox
+from job_radar.platform.results import record_result, save_evaluation
 from job_radar.platform.store import Store
 from job_radar.platform import email_digests, search_presets
 from job_radar.platform.telegram import digest_messages

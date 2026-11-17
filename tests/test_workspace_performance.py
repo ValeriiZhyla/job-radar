@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from job_radar.platform import attempts, sessions
 from job_radar.platform.evaluation import evaluation_key, screening_key, key_builder
 from job_radar.platform.models import Settings, fingerprint
-from job_radar.platform.service import inbox
+from job_radar.platform.inbox import inbox
 from job_radar.platform.store import Store
 from job_radar.platform.telegram import http_url
 from job_radar.platform.workspace import Baselines, Inputs
@@ -131,7 +131,7 @@ def test_batched_retry_barrier_matches_live_billing_checks(platform):
 def test_reused_view_refreshes_in_place_results_and_evidence_expiry(platform, monkeypatch):
     import job_radar.platform.workspace as workspace
     from job_radar.platform.evaluation import rule_assessment
-    from job_radar.platform.service import save_evaluation
+    from job_radar.platform.results import save_evaluation
     db,_,alice,_=platform
     with Store(db) as store:
         job=dict(store.db.execute('SELECT * FROM jobs').fetchone()); settings=store.settings(alice)
@@ -192,8 +192,8 @@ def test_read_snapshot_preserves_caller_transaction_and_cache_erasure(platform):
 
 def test_batched_queue_estimate_keeps_worker_decisions_and_prices(platform):
     from job_radar.platform.queue import plan_queue
-    from job_radar.platform.service import estimate_work
-    from job_radar.platform.service import save_evaluation
+    from job_radar.platform.run_execution import estimate_work
+    from job_radar.platform.results import save_evaluation
     from job_radar.platform.evaluation import rule_assessment
     db,_,alice,bob=platform
     with Store(db) as store:

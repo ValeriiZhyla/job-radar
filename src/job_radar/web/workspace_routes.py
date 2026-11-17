@@ -11,7 +11,7 @@ from job_radar.platform import accounts, applications, account_deletion, discove
 from job_radar.platform.models import Settings
 from job_radar.platform import search_preferences
 from job_radar.platform.security import password_hash
-from job_radar.platform.service import inbox
+from job_radar.platform.inbox import inbox
 from job_radar.platform.store import Store
 from job_radar.web.search_setup import current_search
 

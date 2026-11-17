@@ -79,7 +79,7 @@ def test_an_active_generated_plan_stays_active_after_profile_edits(platform,payl
     import httpx
     from job_radar.platform import search_suggestions as suggestions
     from job_radar.platform.security import Vault
-    from job_radar.platform.service import execute_run
+    from job_radar.platform.run_execution import execute_run
     from test_search_suggestions import prepare,enqueue,response,source_factory
     db,key,alice,_=platform
     monkeypatch.setattr(suggestions,'FreehireClient',source_factory(payload,[]))

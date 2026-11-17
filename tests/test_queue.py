@@ -1,4 +1,4 @@
-from job_radar.platform import service as notifications
+from job_radar.platform import notifications
 """Offline queue policy: age is a scheduling signal, never evidence of closure."""
 import json
 from datetime import UTC, datetime, timedelta, timezone
@@ -14,8 +14,8 @@ from job_radar.platform.evaluation import evaluation_key, rule_assessment, scree
 from job_radar.platform.models import Assessment, Finding, Settings
 from job_radar.platform.queue import plan_queue, queue_metadata
 from job_radar.platform.security import Vault
-from job_radar.platform.service import estimate_work, execute_run
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.run_execution import estimate_work, execute_run
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from test_dashboard import sign_in
@@ -183,7 +183,7 @@ def test_queue_controls_do_not_invalidate_either_cache(queue_store, payload):
 
 
 def test_estimate_and_execution_use_same_selection_and_snapshot_deferrals(queue_store, payload, tmp_path, monkeypatch):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     store, alice, _ = queue_store
     for day in [1, 2, 3, 4, 5, 40, 61]:
         vacancy(store, payload, f'job-{day}', day)
@@ -226,7 +226,7 @@ def test_only_deferred_work_completes_without_spending_and_manual_run_works(queu
 
 
 def test_age_deferred_cached_jobs_are_not_announced_unless_saved(queue_store, payload, tmp_path, monkeypatch):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     store, alice, _ = queue_store
     job = vacancy(store, payload, 'old-match', 100)
     options = settings(store, alice, telegram_enabled=True, telegram_chat='123', notify_review=True)
@@ -248,7 +248,7 @@ def test_age_deferred_cached_jobs_are_not_announced_unless_saved(queue_store, pa
 
 @pytest.mark.parametrize('new_state', ['ignore', 'applied'])
 def test_status_change_during_run_prevents_later_processing(queue_store, payload, tmp_path, monkeypatch, new_state):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     store, alice, _ = queue_store
     later = vacancy(store, payload, 'later', 2)
     vacancy(store, payload, 'first', 1)
@@ -278,7 +278,7 @@ def test_extreme_shares_and_saved_priority(queue_store, payload, share, expected
 
 
 def test_collection_uses_snapshotted_personal_age_window(queue_store, tmp_path, monkeypatch):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     store, alice, _ = queue_store
     store.save_settings(alice, settings(store, alice, queue_max_age_days=90))
     observed = []

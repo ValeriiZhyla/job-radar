@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 
 from job_radar.platform.models import Assessment, Finding, Settings
 from job_radar.platform.security import Vault
-from job_radar.platform.service import inbox
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.inbox import inbox
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from test_dashboard import platform, run_job, sign_in

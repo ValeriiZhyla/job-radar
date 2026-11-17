@@ -19,7 +19,7 @@ from job_radar.platform.cv_contract import CVError, ERRORS, MAX_UPLOAD
 from job_radar.platform.evaluation import Evaluator, context, evaluation_key, screening_key
 from job_radar.platform.models import Assessment, Settings
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from test_dashboard import empty_platform as platform, sign_in

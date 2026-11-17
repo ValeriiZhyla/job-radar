@@ -12,10 +12,10 @@ from job_radar.platform.evaluation import evaluation_key
 from job_radar.platform.job_states import JOB_STATES
 from job_radar.platform.models import Assessment, Finding
 from job_radar.platform.security import Vault
-from job_radar.platform.service import estimate_work
-from job_radar.platform.service import inbox
-from job_radar.platform.service import notify
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.run_execution import estimate_work
+from job_radar.platform.inbox import inbox
+from job_radar.platform.notifications import notify
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.store import Store
 from job_radar.storage import repository
 from job_radar.web.app import create_app

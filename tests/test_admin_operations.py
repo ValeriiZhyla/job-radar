@@ -14,7 +14,7 @@ from job_radar.api.client import CollectionCancelled,FreehireClient
 from job_radar.platform import operations,scheduling
 from job_radar.platform.models import Settings
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from job_radar.ingestion.pipeline import ingest
@@ -158,7 +158,7 @@ def test_collection_cancellation_preserves_committed_page_and_stops_segments(rep
 
 
 def test_admin_cancellation_during_pipeline_collection_prevents_later_pages_and_evaluation(platform,payload,monkeypatch):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     db,key,alice,bob=platform
     options=collection_config();options.page_size=1
     for search in options.searches:search.queries=search.queries[:1]

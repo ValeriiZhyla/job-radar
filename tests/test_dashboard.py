@@ -12,10 +12,10 @@ from job_radar.config import Search
 from job_radar.platform.evaluation import context, evaluation_key, rule_assessment, validated
 from job_radar.platform.models import Assessment, Criterion, Finding, Settings, score
 from job_radar.platform.security import Vault, digest
-from job_radar.platform.service import execute_run
-from job_radar.platform.service import inbox
-from job_radar.platform.service import notify, send_delivery
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.run_execution import execute_run
+from job_radar.platform.inbox import inbox
+from job_radar.platform.notifications import notify, send_delivery
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 
@@ -448,7 +448,7 @@ def test_login_rate_limit_and_secure_cookie_flags(platform):
 
 
 def test_dry_estimate_makes_no_network_calls(platform):
-    from job_radar.platform.service import estimate_work
+    from job_radar.platform.run_execution import estimate_work
     db, key, alice, _ = platform
     with Store(db) as store:
         result = estimate_work(store, alice, store.settings(alice))

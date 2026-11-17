@@ -14,7 +14,7 @@ from job_radar.web.app import create_app
 from test_dashboard import platform, sign_in
 from test_companies import prepare as prepare_companies
 from test_dashboard import fake_text
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 
 
 def prepare(platform):
@@ -140,7 +140,7 @@ def test_transport_and_envelope_failures_keep_bills_and_stop_after_one_request(p
         return httpx.Response(code,json=envelope,headers={'Retry-After':'17'})
     with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport),follow_redirects=True) as client:
         run_id=store.enqueue(alice,'evaluate')
-        from job_radar.platform.service import execute_run
+        from job_radar.platform.run_execution import execute_run
         assert execute_run(store,vault,store.claim(),client=client)=='partial'
         assert len(calls)==1
         row=store.db.execute('SELECT * FROM usage_ledger WHERE run_id=?',(run_id,)).fetchone()

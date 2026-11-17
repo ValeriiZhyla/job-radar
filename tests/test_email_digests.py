@@ -13,8 +13,8 @@ from fastapi.testclient import TestClient
 from job_radar.platform import email_digests as digest,mail
 from job_radar.platform.models import Settings
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
-from job_radar.platform.service import save_evaluation
+from job_radar.platform.run_execution import execute_run
+from job_radar.platform.results import save_evaluation
 from job_radar.platform.evaluation import evaluation_key
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
@@ -337,7 +337,7 @@ def test_corrupt_digest_fails_without_transport_or_blocking_the_mail_thread(plat
 
 
 def test_bot_quiet_reply_does_not_override_email_quiet_preference(platform,monkeypatch):
-    from job_radar.platform import bot, service as service
+    from job_radar.platform import bot,run_execution as service
     from test_bot import enable as enable_bot,sync,update,KEY,ORIGIN,CLOCK
     db,key,alice,_=platform
     monkeypatch.setattr(service.discovery,'collect',lambda *args,**kwargs:[])

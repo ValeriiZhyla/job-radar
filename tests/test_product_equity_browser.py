@@ -6,7 +6,7 @@ import pytest
 
 from job_radar.platform.evaluation import evaluation_key
 from job_radar.platform.models import Assessment, BenefitFlag, Finding
-from job_radar.platform.service import save_evaluation, record_result
+from job_radar.platform.results import save_evaluation, record_result
 from job_radar.platform.store import Store
 from test_browser import dashboard_server
 from test_dashboard import PASSWORD, platform

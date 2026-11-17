@@ -24,4 +24,3 @@ document.addEventListener('drop', event => {
   input.files = event.dataTransfer.files;
   input.dispatchEvent(new Event('change', {bubbles: true}));
 });
-

@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from job_radar.ingestion.normalize import normalize
 from job_radar.models import WireJob
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from test_dashboard import platform, sign_in

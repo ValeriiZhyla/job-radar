@@ -1,10 +1,14 @@
 # Job Radar: project guide for agents
 
+## Current pre-launch contract
+
+[0068](docs/0068-prelaunch-current-contract-and-schema.md) supersedes historical dashboard compatibility clauses below. The dashboard has one CV-backed settings/snapshot representation, one destination model and known-evidence ranking. Retired company research/entities and ordinary invitations are removed. Historical databases fail closed; never reset them on open. The legacy Germany engineering CLI remains independent. See [schema inventory](docs/schema-inventory.md) for live entities and their ownership/erasure.
+
 ## Purpose and scope
 
-Maintain vacancy discovery, persistence and evaluation through freehire. Preserve the legacy CLI's Germany engineering defaults. Dashboard profiles use CV as the baseline, with separate optional experience/skills/education additions, desired work and working arrangements; never require years of experience or a standardized career ladder. The separate current title is legacy compatibility only for version-one/two profiles. Collection filters and matching criteria remain independently configurable.
+Maintain vacancy discovery, persistence and evaluation through freehire. Preserve the legacy CLI's Germany engineering defaults. Dashboard profiles use CV as the baseline, with separate optional experience/skills/education additions, desired work and working arrangements; never require years of experience or a standardized career ladder. Collection filters and matching criteria remain independently configurable.
 
-The application now includes an authenticated multi-user dashboard, configurable criteria/weights, account-owned encrypted credentials, budgeted AI evaluation, private company and position notes, Telegram run digests and private bot commands. Preserve the CLI and the small Python/SQLite architecture. Web and a single durable worker run through Docker Compose. Private deployments use loopback; production uses authenticated HTTPS through the independent Caddy infrastructure. Automatic applications, company web research and web crawlers are outside the implemented scope. Vacancy processing uses supplied posting text and account-owned manual company notes only.
+The application now includes an authenticated multi-user dashboard, configurable criteria/weights, account-owned encrypted credentials, budgeted AI evaluation, private company and position notes, Telegram run digests and private bot commands. Preserve the CLI and the small Python/SQLite architecture. Web and a single durable worker run through Docker Compose. Private deployments use loopback; production uses authenticated HTTPS through the independent Caddy infrastructure. Automatic applications, company web research and web crawlers are outside the implemented scope. Vacancy evaluation uses supplied posting text, the owner CV and configured profile/rubric context. Plain company notes are private workspace annotations and never enter AI inputs.
 
 ## Structure and responsibilities
 
@@ -13,12 +17,12 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/cli.py` | `argparse` entry point; legacy CLI, dashboard server, worker, account provisioning and password recovery. |
 | `src/job_radar/config.py` | Pydantic search/profile configuration and API query construction. |
 | `src/job_radar/platform/models.py` | User settings, extendible criteria, validated assessments, semantic hashes and local weighted ranking. |
-| `src/job_radar/platform/profile.py` | Shared bounded profile/education editing, section field/path allowlists and explicit legacy conversion. |
+| `src/job_radar/platform/profile.py` | One CV-backed profile and bounded section field/path allowlists. |
 | `src/job_radar/platform/cv.py`, `cv_contract.py` | Private current CV encryption/revisions, bounded parser IPC and encrypted frozen text snapshots. |
 | `src/job_radar/platform/cv_parser.py`, `cv_extract.py`, `cv_sandbox.py` | Separate networkless, data-less document service; bounded fresh-child PDF/DOCX extraction and Linux child seccomp restrictions. |
 | `src/job_radar/platform/search_preferences.py` | Explicit bounded geography/attendance, employment/language preferences and section-scoped native form parsing. |
-| `src/job_radar/platform/locations.py`, `countries.json`, `web/location_routes.py` | Destination/attendance models and country exclusions, offline country names, legacy presentation and authenticated bounded public-source city suggestions. |
-| `src/job_radar/platform/destination_locations.py` | Bounded location-only destination editor, lossless legacy presentation/adoption and native draft-only actions. |
+| `src/job_radar/platform/locations.py`, `countries.json`, `web/location_routes.py` | Current destination/attendance models, country exclusions, offline names and authenticated bounded public-source city suggestions. |
+| `src/job_radar/platform/destination_locations.py` | Bounded current destination editor and native draft-only actions. |
 | `src/job_radar/web/static/location-editor.js` | Themed accessible country/city comboboxes, exclusion chips and local destination editing; no browser persistence. |
 | `src/job_radar/platform/job_states.py` | Personal application status labels, automatic deferrals and historical view/lane compatibility. |
 | `src/job_radar/platform/applications.py` | Private manual application milestones, outcomes, revision guards, frozen match snapshots and cohort insights. |
@@ -41,13 +45,12 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/platform/providers.py` | Reviewed OpenRouter model allowlist, price ceilings and strict schema normalization. |
 | `src/job_radar/platform/development.py` | Explicit, transactional .env test-account bootstrap; owned identity and development guards. |
 | `src/job_radar/platform/workspace.py` | Request-local private batches and bounded owner-scoped, data-validated prepared reads. |
-| `src/job_radar/platform/service.py` | Personal inbox, cached evaluation pipeline, channel selection and durable Telegram delivery. |
+| `src/job_radar/platform/inbox.py`, `results.py`, `run_execution.py`, `notifications.py` | Owner-scoped inbox reads, snapshots/storage, cached run execution and independent notification selection/Telegram delivery. |
 | `src/job_radar/platform/operations.py` | Administrator-only operational aggregates, persistent schedule holds, owner/state-bound cancellation and mutation audit records. |
 | `src/job_radar/platform/scheduling.py` | Durable per-user interval schedules, atomic due-run enqueue and readiness/overlap guards. |
 | `src/job_radar/platform/unsubscribe.py` | Purpose/address-bound mailbox opt-out proofs and visible email footer. |
 | `src/job_radar/platform/email_digests.py` | Verified-address email outbox, independent version deduplication, safe retries and multipart digest rendering. |
 | `src/job_radar/platform/queue.py` | Offline per-account queue planning, posting-age policy, decaying backlog priority and carried evaluation shares. |
-| `src/job_radar/platform/companies.py` | Legacy source-company identities/associations and retained evidence/marks compatibility; no dashboard research or relationship editing. |
 | `src/job_radar/platform/notes.py` | Owner-only plain company note lists, bounded text and atomic revision-guarded editing; position notes remain in `user_jobs`. |
 | `src/job_radar/platform/telegram.py` | Pure escaped Telegram HTML, bounded message pages, safe links and complete summaries. |
 | `src/job_radar/platform/telegram_transport.py` | Byte/time-bounded synchronous and async Telegram JSON transport; no implicit send retries. |
@@ -55,7 +58,7 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/platform/email_verification.py` | Email-first ownership proofs, bounded durable intents, encrypted payloads and atomic password setup. |
 | `src/job_radar/platform/mail.py` | Operator SMTP configuration, TLS transport, verification/approval/digest MIME and durable approval notices. |
 | `src/job_radar/platform/worker.py` | Exclusive single-worker lock, heartbeat, run processing, independent single mail thread and interruption handling. |
-| `src/job_radar/web/` | FastAPI routes, authenticated server-rendered Jinja templates and local static assets. |
+| `src/job_radar/web/app.py`, `*_routes.py` | Composition/middleware/dependencies and separate workflow routes; server-rendered Jinja templates and local static assets. |
 | `src/job_radar/web/requests.py` | Actual-byte/deadline form bounds, field counts and bounded password admission for synchronous routes. |
 | `src/job_radar/web/auth_routes.py` | Public registration, optional Google callbacks/confirmation/linking and administrator admission UI. |
 | `src/job_radar/web/cv_routes.py` | Authenticated, CSRF-protected bounded multipart upload/replacement/removal; never parses documents in web. |
@@ -65,7 +68,7 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/web/search_setup.py` | Read-only saved-plan descriptions; current roles, shared places, effective languages and paused/default states, separate from drafts. |
 | `src/job_radar/web/opportunities.py` | Owner-only position-activity batches, presentation state/result labels, one private shortlist and legacy destinations. |
 | `src/job_radar/web/navigation.py` | Validated local login/POST destinations and account-owned inbox context. |
-| `src/job_radar/web/static/app.js` | Persistent workspace navigation, validated intent prefetch, history, unsaved forms and live-region refresh. |
+| `src/job_radar/web/static/app.js`, `workspace-document.js`, `cv-upload.js`, `criterion-switch.js`, `live-regions.js` | Navigation coordination, shared owner/UI validation and deadlines, CV selection, pessimistic switches and live-region replacement. |
 | `src/job_radar/web/static/theme.css`, `app.css`, `fonts/`, `icons.svg` | Monochrome tokens, responsive components, bundled OFL console typography and local SVG icons. |
 | `src/job_radar/web/templates/_components.html` | Decorative icons and presentation-only status/score color macros. |
 | `visuals/` | Adapted personal-infra visual guide and local reference using the real application CSS. |
@@ -79,7 +82,7 @@ The application now includes an authenticated multi-user dashboard, configurable
 | `src/job_radar/ingestion/pipeline.py` | Segment budgets, run auditing, page transactions, upserts and classification. |
 | `src/job_radar/filtering/classifier.py` | Pure deterministic `classify(job, profile)` rules, scores, evidence, reasons and `VERSION`. |
 | `src/job_radar/storage/repository.py` | SQLite lifecycle, migrations, upserts, associations, classification versions and online backup. |
-| `src/job_radar/storage/migrations/` | Ordered, forward-only SQL migrations. |
+| `src/job_radar/storage/migrations/` | Clean pre-launch baseline; subsequent migrations are forward-only. |
 | `src/job_radar/reporting/quality.py` | Collection statistics, stratified sampling, shortlist and report generation. |
 | `config/searches.yaml` | Ten initial segments plus freshness, paging, pacing and collection budgets. |
 | `config/profile.yaml` | German employment, salary and full-time preferences; separate hybrid collection. |
@@ -106,15 +109,15 @@ A page's job upserts, classifications and request/response audit metadata commit
 | `job_classifications` | Results keyed by `(job_id, classifier_version)`. Same-version reprocessing replaces that version's result. |
 | `current_classifications` | View selecting the most recently classified result for each job. |
 | `schema_migrations` | Applied SQL migration filenames and timestamps. |
-| `users`, `sessions`, `invitations`, `login_attempts` | Public pending identities, hashed sessions, inert legacy invitations and login throttling. |
+| `users`, `sessions`, `bootstrap_invitations`, `login_attempts` | Public pending identities, hashed sessions, private first-admin bootstrap and admission throttling. |
 | `email_verifications` | Hashed single-use 24-hour ownership proofs and purpose/account/message-bound encrypted delivery payloads; no password acceptance before proof. |
 | `approval_emails`, `mail_state` | One durable approval notice per account and worker-owned SMTP readiness metadata; no SMTP secrets in SQLite. |
 | `admin_operation_events` | Actor/target/action/run/time records for administrator operational controls; no private payloads. |
 | `pipeline_schedules`, `email_opt_outs` | Opt-in intervals and durable address-bound automatic-mail suppression. |
 | `email_deliveries`, `email_notified_jobs` | Opt-in verified-address digest intents and accepted per-owner material versions, separate from Telegram history. |
-| `user_settings`, `user_secrets` | Account profiles/rubrics/weights and owner/purpose-bound encrypted provider credentials. |
+| `user_settings`, `user_secrets` | Current versioned settings with optimistic revisions, and owner/purpose-bound encrypted credentials. |
 | `user_cvs`, `cv_upload_attempts` | One encrypted current original/owner, display metadata/revision and bounded upload-attempt admission. |
-| `user_jobs`, `company_evidence` | Private shortlist states, notes, labels, overrides and sourced employer context. |
+| `user_jobs` | Private shortlist states, position notes, labels and overrides. |
 | `applications`, `application_milestones`, `application_events` | Owner/vacancy tracking, observed milestone dates and private timeline; discovery state Applied remains the automatic-processing guard. |
 | `evaluations` | Account/job semantic cache, assessment result, configuration snapshot and originating run. |
 | `ai_attempts` | Durable owner/vacancy/semantic-stage attribution to cost reservations; explicit run retry acknowledgements never release earlier holds. |
@@ -123,12 +126,8 @@ A page's job upserts, classifications and request/response audit metadata commit
 | `deliveries`, `notified_jobs` | Durable Telegram intents, accepted-page checkpoints and per-account notification deduplication. |
 | `telegram_bot_state`, `telegram_command_accounts`, `telegram_command_updates` | Per-bot cursors/readiness, account/controller bindings and durable deduplicated command/reply intents. |
 | `run_results` | Owner-scoped run snapshots, including cached/pending assessments and digest-only selections. |
-| `companies`, `company_aliases` | Public source employer identities, administrator-confirmed websites/aliases and non-inheriting parent links. |
+| `companies` | Minimal public source-company identities for private plain notes. |
 | `company_notes` | Private plain company note entries with revisions/timestamps; independent from scores, AI inputs and application state. |
-| `company_marks` | Retained private legacy labels/ratings, copied into plain notes by migration 028; no live editing UI. |
-| `company_observations`, `company_products` | Private manual company notes/products; old public automatic records remain archived and excluded from evaluation. |
-| `company_source_checks`, `research_excerpts` | Retired research outcomes/private excerpts, retained as historical data; never reused for requests or evidence. |
-| `company_job_links`, `company_research_attempts` | Private employer/product associations and retained owner-scoped research history. |
 
 ## Account and side-effect invariants
 

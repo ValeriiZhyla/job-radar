@@ -12,7 +12,7 @@ from job_radar.platform import account_deletion, search_presets, search_suggesti
 from job_radar.platform.models import Settings
 from job_radar.platform.providers import OPENROUTER_MODELS
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from job_radar.web.navigation import destination

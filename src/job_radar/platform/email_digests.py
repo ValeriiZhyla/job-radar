@@ -109,7 +109,7 @@ def enqueue(store,user_id,run_id,settings,progress,status):
         return
     existing = store.db.execute('SELECT id FROM email_deliveries WHERE user_id=? AND run_id=?',(user_id,run_id)).fetchone()
     if existing:return existing[0]
-    from job_radar.platform.service import select_notifications
+    from job_radar.platform.notifications import select_notifications
     selected = select_notifications(store,user_id,settings,channel='email')
     # Email is for new qualifying results; Telegram reports quiet runs as well.
     if not selected:return

@@ -16,7 +16,7 @@ from job_radar.platform.evaluation import evaluation_key, rule_assessment, scree
 from job_radar.platform.models import Settings
 from job_radar.platform.queue import plan_queue
 from job_radar.platform.security import Vault, password_hash, password_matches
-from job_radar.platform.service import inbox
+from job_radar.platform.inbox import inbox
 from job_radar.platform.store import Store
 from job_radar.storage.repository import now
 from job_radar.web.app import create_app

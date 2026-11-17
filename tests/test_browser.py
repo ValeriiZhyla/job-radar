@@ -138,7 +138,7 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
     from job_radar.models import WireJob
     from job_radar.platform.evaluation import evaluation_key
     from job_radar.platform.models import Assessment, Finding
-    from job_radar.platform.service import record_result, save_evaluation
+    from job_radar.platform.results import record_result, save_evaluation
     from job_radar.platform.store import Store
 
     db, _, alice, _ = platform

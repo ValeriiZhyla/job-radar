@@ -9,9 +9,9 @@ from fastapi.testclient import TestClient
 from job_radar.platform.evaluation import evaluation_key
 from job_radar.platform.models import Assessment, Finding
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
-from job_radar.platform.service import notify, send_delivery
-from job_radar.platform.service import record_result, save_evaluation
+from job_radar.platform.run_execution import execute_run
+from job_radar.platform.notifications import notify, send_delivery
+from job_radar.platform.results import record_result, save_evaluation
 from job_radar.platform.store import Store
 from job_radar.platform.telegram import digest_messages, http_url, run_url, units
 from job_radar.web.app import create_app, login_destination

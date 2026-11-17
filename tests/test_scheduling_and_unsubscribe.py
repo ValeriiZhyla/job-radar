@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from job_radar.platform import email_digests, email_verification, mail, scheduling, unsubscribe, worker
 from job_radar.platform.models import Settings
 from job_radar.platform.security import Vault
-from job_radar.platform.service import execute_run
+from job_radar.platform.run_execution import execute_run
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
 from test_dashboard import platform, sign_in
@@ -165,7 +165,7 @@ def test_only_explicit_email_opt_in_clears_unsubscribe_suppression(platform):
 
 
 def test_telegram_always_reports_quiet_and_failed_runs_email_requires_results(platform,monkeypatch):
-    from job_radar.platform import service as service
+    from job_radar.platform import run_execution as service
     db,key,alice,_=platform
     sent=[]
     with Store(db) as store,httpx.Client(transport=httpx.MockTransport(lambda request:sent.append(json.loads(request.content)) or httpx.Response(200,json={'ok':True,'result':{'message_id':42}}))) as client:
