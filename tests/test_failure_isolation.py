@@ -18,7 +18,8 @@ from test_openrouter import reply
 def prepare(store, vault, user, payload, count=3, screening="llm"):
     for i in range(2, count+1):
         item = payload | {"public_slug": f"isolation-case-{i}", "title": f"Senior Backend Engineer {i}"}
-        store.upsert(normalize(WireJob.model_validate(item), item), "S01")
+        job_id,_ = store.upsert(normalize(WireJob.model_validate(item), item), "S01")
+        store.db.execute("INSERT INTO user_discoveries VALUES (?,?,'fixture')",(user,job_id))
     store.db.commit()
     settings = store.settings(user).model_copy(update={"screening": screening, "max_jobs": count})
     store.save_settings(user, settings)

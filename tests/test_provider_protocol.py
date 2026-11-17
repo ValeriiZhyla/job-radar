@@ -68,7 +68,6 @@ def test_valid_assessment_survives_harmless_response_wrappers(platform, variant)
     with Store(db) as store:
         status, run_id = run_assessment(store, vault, alice, company, transport)
         assert status == 'complete' and len(calls) == 1
-        assert not store.db.execute('SELECT 1 FROM company_observations').fetchone()
         assert store.spending(alice) == .009
         assert all(r['diagnostic']['code'] == 'accepted' for r in store.provider_diagnostics(alice, run_id))
 
@@ -108,7 +107,7 @@ def test_answer_failures_are_diagnosed_without_disclosing_content_or_retry(platf
         assert store.spending(alice)==.009
         assert 'fake-openrouter-only' not in json.dumps(diagnostics)
         assert 'unexpected_secret_key' not in json.dumps(diagnostics)
-        assert store.db.execute('SELECT COUNT(*) FROM company_observations').fetchone()[0] == 0
+        assert not store.db.execute('SELECT 1 FROM evaluations').fetchone()
 
 
 @pytest.mark.parametrize('failure', ['timeout','network','broken_body','html','duplicate_json','envelope','provider','rate_limit','auth','redirect','oversize'])
@@ -173,7 +172,7 @@ def test_diagnostics_are_private_and_helpful_on_the_owned_run_page(platform):
         _,run_id=run_assessment(store,vault,alice,company,transport)
         ledger=store.db.execute('SELECT id,diagnostics_json FROM usage_ledger WHERE run_id=?',(run_id,)).fetchone()
         assert store.provider_diagnostics(bob,run_id)==[]
-        store.provider_diagnostic(bob,run_id,ledger['id'],{'scope':'official','code':'accepted'})
+        store.provider_diagnostic(bob,run_id,ledger['id'],{'scope':'text','code':'accepted'})
         assert store.db.execute('SELECT diagnostics_json FROM usage_ledger WHERE id=?',(ledger['id'],)).fetchone()[0]==ledger['diagnostics_json']
     with TestClient(create_app(db,platform[1])) as client:
         csrf=sign_in(client)
@@ -190,29 +189,9 @@ def test_diagnostic_schema_rejects_untrusted_strings_and_fields():
     for fields in [dict(code='fake-openrouter-only'),dict(scope='fake-openrouter-only'),
                    dict(response_id='https://example.com/secret'),dict(raw_body='secret'),
                    dict(issues=[{'source':'indeed','code':'secret'}])]:
-        with pytest.raises(ValueError): Diagnostic.model_validate({'scope':'official','code':'received'}|fields)
+        with pytest.raises(ValueError): Diagnostic.model_validate({'scope':'text','code':'received'}|fields)
 
 
-def test_migration_preserves_financial_history_and_has_no_fabricated_diagnostics(tmp_path):
-    path=tmp_path/'old.sqlite3'
-    migrations=Path('src/job_radar/storage/migrations')
-    with sqlite3.connect(path) as db:
-        db.execute('CREATE TABLE schema_migrations(version TEXT PRIMARY KEY,applied_at TEXT NOT NULL)')
-        for migration in sorted(migrations.glob('*.sql')):
-            if migration.name.startswith('010_'): continue
-            db.executescript(migration.read_text())
-            db.execute('INSERT INTO schema_migrations VALUES (?,?)',(migration.name,'2026-11-01'))
-        db.execute("INSERT INTO users(id,email,password_hash,created_at) VALUES ('alice','test@example.com','synthetic','2026-11-01')")
-        db.execute("INSERT INTO app_runs(id,user_id,mode,settings_json,created_at) VALUES ('old','alice','evaluate','{}','2026-11-01')")
-        db.execute("INSERT INTO usage_ledger(user_id,run_id,provider,reserved_usd,charged_usd,status,created_at) VALUES ('alice','old','openrouter:synthetic',.04,.011,'complete','2026-11-01')")
-        before=db.execute('SELECT * FROM usage_ledger').fetchone()
-    for _ in range(2):
-        with Store(path) as store:
-            after=tuple(store.db.execute('SELECT * FROM usage_ledger').fetchone())
-            assert after[:-1]==before and after[-1]=='{}'
-            assert store.provider_diagnostics('alice','old')==[]
-            assert store.db.execute('PRAGMA foreign_key_check').fetchall()==[]
-            assert store.db.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
 
 
 def test_safe_metadata_distinguishes_search_execution_from_citations_without_excerpts():

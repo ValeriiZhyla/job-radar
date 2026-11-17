@@ -8,7 +8,8 @@ from job_radar.platform.compensation import base_target
 from job_radar.platform.evaluation import Evaluator, context, rule_assessment, validated
 from job_radar.platform.models import Assessment, BenefitFlag, Finding, Settings, score
 from job_radar.platform.security import Vault
-from job_radar.platform.service import inbox, record_result, save_evaluation
+from job_radar.platform.service import inbox
+from job_radar.platform.service import record_result, save_evaluation
 from job_radar.platform.store import Store
 from job_radar.storage.repository import now
 from job_radar.web.app import create_app
@@ -37,7 +38,7 @@ def test_rule_and_ai_results_use_the_same_target_rule_and_zero_disables_it(row):
     settings = Settings(salary_min=120000)
     job = row | dict(salary_min=100000, salary_max=140000, salary_kind='base', salary_currency='EUR', salary_period='year')
     baseline = rule_assessment(job, settings)
-    ai = validated(Assessment(findings=[Finding(criterion_id='compensation_fit', value=2, confidence=.9, evidence=['p1'])]), settings, context(job, settings, [])['passages'])
+    ai = validated(Assessment(findings=[Finding(criterion_id='compensation_fit', value=2, confidence=.9, evidence=['p1'])]), settings, context(job, settings)['passages'])
     for result in [baseline, ai]:
         finding = next(f for f in result.findings if f.criterion_id == 'compensation_fit')
         assert finding.value == 10 and finding.evidence[0].startswith(('p0', '[p0]'))
@@ -76,7 +77,7 @@ def test_real_ingested_posting_pay_is_cited_and_ambiguous_pay_stays_unknown(payl
     job = dict(repo.db.execute('SELECT * FROM jobs WHERE id=?', (ident,)).fetchone())
     assert job['salary_kind'] != 'base'
     settings = Settings(salary_min=120000)
-    passages = context(job, settings, [])['passages']
+    passages = context(job, settings)['passages']
     ai = validated(Assessment(), settings, passages)
     for result in (rule_assessment(job, settings), ai):
         finding = next(f for f in result.findings if f.criterion_id == 'compensation_fit')
@@ -88,7 +89,7 @@ def test_real_ingested_posting_pay_is_cited_and_ambiguous_pay_stays_unknown(payl
 def test_pay_claim_crossing_passage_boundaries_cites_both_parts(row):
     settings = Settings(salary_min=120000)
     job = row | {'description': 'x '*590+'Annual base salary: EUR 100000–140000 per year.'}
-    result = validated(Assessment(), settings, context(job, settings, [])['passages'])
+    result = validated(Assessment(), settings, context(job, settings)['passages'])
     finding = next(f for f in result.findings if f.criterion_id == 'compensation_fit')
     assert finding.value == 10
     assert [e[:4] for e in finding.evidence] == ['[p1]', '[p2]']
@@ -98,7 +99,7 @@ def test_pay_claim_crossing_passage_boundaries_cites_both_parts(row):
 def test_benefit_flags_need_direct_posting_evidence(row, refs, expected):
     settings = Settings()
     job = row | {'description': 'Annual cash bonus and employee RSUs are offered, subject to eligibility.'}
-    state = context(job, settings, [])
+    state = context(job, settings)
     state['passages']['c1'] = 'Company-wide stock awards, not an offer for this vacancy.'
     result = validated(Assessment(bonus=BenefitFlag(value='yes', confidence=.9, evidence=refs), equity=BenefitFlag(value='yes', confidence=.8, evidence=refs)), settings, state['passages'])
     assert result.bonus.value == result.equity.value == expected
@@ -129,7 +130,7 @@ def test_both_ai_stages_extract_separate_flags_without_extra_requests(platform, 
         run = store.enqueue(alice, 'evaluate')
         job = dict(store.db.execute('SELECT * FROM jobs').fetchone()) | {'description': 'An annual cash bonus is offered. No employee equity awards are offered.'}
         settings = store.settings(alice)
-        state = context(job, settings, [])
+        state = context(job, settings)
         assert 'salary_max' not in state['candidate']
         calls = []
         def transport(request):
@@ -179,27 +180,6 @@ def test_single_target_ui_accepts_a_high_target_without_retired_maximum(platform
             assert not store.db.execute('SELECT 1 FROM app_runs').fetchone()
 
 
-def test_live_profile_upgrade_removes_only_retired_maximum_and_preserves_history(platform):
-    db, key, alice, _ = platform
-    vault = Vault(key)
-    with Store(db) as store:
-        profile = store.settings(alice).model_dump() | {'salary_max': 150000}
-        raw = json.dumps(profile)
-        run = store.enqueue(alice, 'evaluate')
-        store.save_secret(alice, 'openrouter', 'synthetic-preserved-key', vault)
-        encrypted = store.db.execute('SELECT ciphertext FROM user_secrets WHERE user_id=?', (alice,)).fetchone()[0]
-        with store.db:
-            store.db.execute('UPDATE user_settings SET settings_json=? WHERE user_id=?', (raw, alice))
-            store.db.execute("UPDATE app_runs SET settings_json=?,status='complete' WHERE id=?", (raw, run))
-            store.db.execute("DELETE FROM schema_migrations WHERE version='019_single_salary_target.sql'")
-    with Store(db) as store:
-        actual = json.loads(store.db.execute('SELECT settings_json FROM user_settings WHERE user_id=?', (alice,)).fetchone()[0])
-        assert actual == {k:v for k,v in profile.items() if k != 'salary_max'}
-        assert store.db.execute('SELECT settings_json FROM app_runs WHERE id=?', (run,)).fetchone()[0] == raw
-        assert store.db.execute('SELECT ciphertext FROM user_secrets WHERE user_id=?', (alice,)).fetchone()[0] == encrypted
-        assert Settings.model_validate_json(raw).salary_min == profile['salary_min']
-        assert not store.db.execute('PRAGMA foreign_key_check').fetchall()
-        assert store.db.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
 
 
 def test_benefits_render_in_current_views_saved_runs_history_export_and_telegram(platform):
@@ -213,8 +193,8 @@ def test_benefits_render_in_current_views_saved_runs_history_export_and_telegram
         job = dict(store.db.execute('SELECT * FROM jobs WHERE id=1').fetchone())
         result = Assessment(summary='Own backend systems.', findings=[Finding(criterion_id=c.id, value='met' if c.kind == 'requirement' else 8 if c.kind == 'rating' else None, confidence=.9, evidence=['p1']) for c in settings.criteria],
             bonus=BenefitFlag(value='yes', confidence=.9, evidence=['p1']), equity=BenefitFlag(value='no', confidence=.9, evidence=['p1']))
-        result = validated(result, settings, context(job, settings, [])['passages'])
-        save_evaluation(store, alice, job, evaluation_key(job, settings, []), result, settings)
+        result = validated(result, settings, context(job, settings)['passages'])
+        save_evaluation(store, alice, job, evaluation_key(job, settings), result, settings)
         evaluation = store.latest_evaluation(alice, 1)['id']
         run = store.enqueue(alice, 'evaluate')
         record_result(store, alice, run, job, result, settings)
@@ -244,6 +224,6 @@ def test_incomparable_pay_stays_unknown_when_the_builtin_criterion_type_is_custo
     criterion = Criterion(id='compensation_fit', name='Pay', kind=kind, instructions='Verify the disclosed annual base salary.', options=['fits', 'below'] if kind == 'label' else [])
     settings = Settings(criteria=[criterion], auto_reject=True)
     job = row | dict(salary_min=100000, salary_max=140000, salary_kind='total', salary_period='year', salary_currency='EUR')
-    result = validated(Assessment(findings=[Finding(criterion_id='compensation_fit', value='unmet' if kind == 'requirement' else 'fits', confidence=1, evidence=['p1'])]), settings, context(job, settings, [])['passages'])
+    result = validated(Assessment(findings=[Finding(criterion_id='compensation_fit', value='unmet' if kind == 'requirement' else 'fits', confidence=1, evidence=['p1'])]), settings, context(job, settings)['passages'])
     assert result.findings[0].value is None
     assert score(result.model_dump(), settings)['status'] != 'excluded'

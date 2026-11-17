@@ -37,7 +37,7 @@ def test_prefetch_is_read_only_and_context_requires_the_current_session_and_csrf
         assert len(result.json()['ui']) == 16
         with Store(db) as store:
             assert store.db.execute('SELECT inbox_query FROM workspace_state WHERE user_id=?', (alice,)).fetchone()[0] == 'view=applied'
-            assert not store.db.execute('SELECT 1 FROM workspace_state WHERE user_id=?', (bob,)).fetchone()
+            assert store.db.execute('SELECT inbox_query FROM workspace_state WHERE user_id=?', (bob,)).fetchone()[0]==''
             assert not store.db.execute('SELECT 1 FROM app_runs').fetchone()
         sign_in(client, 'bob@example.test')
         assert client.post('/navigation/context', data={'csrf': csrf, 'destination': '/preferences'}).status_code == 403

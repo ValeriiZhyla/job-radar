@@ -49,7 +49,7 @@ def test_form_receive_has_a_total_deadline(monkeypatch):
 
 
 def test_password_work_is_off_loop_and_has_bounded_admission(platform, monkeypatch):
-    import job_radar.web.app as web
+    import job_radar.web.login_routes as web
     entered = []
     release = threading.Event()
     def blocked(*args):
@@ -90,13 +90,13 @@ def test_connection_save_preserves_a_cv_committed_after_the_initial_settings_rea
                 # Complete the independent upload between the preliminary read
                 # and the route's transaction; no parser or network is involved.
                 with Store(db) as other:
-                    cv.replace(other, Vault(key), alice, 'none', 'cv.docx', b'private-original', 'Private CV text with Python experience.')
+                    cv.replace(other, Vault(key), alice, cv.metadata(other,alice)['revision'], 'cv.docx', b'private-original', 'Private CV text with Python experience.')
             return result
         monkeypatch.setattr(Store, 'settings', interleaved)
         assert client.post('/connections/queue', data={'csrf':csrf, 'queue_fresh_days':'10'}).status_code == 200
     with Store(db) as store:
         settings = store.settings(alice)
-        assert uploaded and settings.cv_context and settings.profile_version == 3
+        assert uploaded and settings.cv_context and settings.snapshot_version == 1
         assert settings.queue_fresh_days == 10
         assert cv.metadata(store, alice)
 
@@ -112,12 +112,11 @@ def test_settings_save_does_not_commit_its_callers_transaction(platform):
         assert store.settings(alice) == before
 
 
-@pytest.mark.parametrize('policy', [1, 2])
 @pytest.mark.parametrize('override,excluded,unmet,unknown', [
     (None, True, True, False), ('met', False, False, False),
     ('unknown', False, False, True), ('unmet', True, True, False)])
-def test_manual_requirement_values_govern_exclusion(policy, override, excluded, unmet, unknown):
-    settings = Settings(matching_policy=policy, auto_reject=True, criteria=[
+def test_manual_requirement_values_govern_exclusion(override, excluded, unmet, unknown):
+    settings = Settings(auto_reject=True, criteria=[
         Criterion(id='required', name='Required', kind='requirement', instructions='Required condition'),
         Criterion(id='fit', name='Fit', kind='rating', instructions='Fit rating')])
     result = Assessment(findings=[Finding(criterion_id='required', value='unmet', confidence=.99), Finding(criterion_id='fit', value=8)])

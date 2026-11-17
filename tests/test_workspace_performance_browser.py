@@ -30,7 +30,8 @@ def test_workspace_click_to_paint_with_232_jobs_and_45ms_request_latency(platfor
             for i in range(231):
                 row=seed|{'public_slug':'performance-'+str(i),'company':'Synthetic employer '+str(i%26)}
                 row['content_hash']=fingerprint(row)
-                store.upsert(row,'S01')
+                job_id,_=store.upsert(row,'S01')
+                store.db.execute("INSERT INTO user_discoveries VALUES (?,?,'fixture')",(alice,job_id))
     app=create_app(db,key);calls=[]
     @app.middleware('http')
     async def latency(request,call_next):

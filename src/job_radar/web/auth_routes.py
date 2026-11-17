@@ -180,8 +180,8 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
                 action=transaction['action']
                 with Store(db_path) as store:
                     if action in {'link','confirm'}:
-                        with store.db:
-                            store.db.execute('BEGIN IMMEDIATE')
+                        with store.transaction():
+
                             user=store.session(request.cookies.get('jr_session',''))
                             if not user or user['id']!=transaction['user_id'] or user['session_id']!=transaction['device_id']:
                                 raise google_auth.GoogleError('Your session ended. Sign in again before connecting Google.')
@@ -245,7 +245,7 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
         user=auth(request)
         recent_auth(request,data)
         if not user['password_enabled']:raise HTTPException(400,'Add a password before disconnecting Google')
-        with Store(db_path) as store,store.db:
+        with Store(db_path) as store,store.transaction():
             store.db.execute('DELETE FROM google_identities WHERE user_id=?',(user['id'],))
             sessions.revoke(store,user['id'])
         response=RedirectResponse('/login',303)
@@ -300,8 +300,8 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
         mapping={'approve':('pending','approved',1),'disable':(None,'disabled',0),'enable':('disabled','approved',1),'reopen':('disabled','pending',0)}
         if action not in mapping:raise HTTPException(400,'Choose a valid account action')
         expected,status,active=mapping[action]
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             if store.db.execute('SELECT 1 FROM account_deletions WHERE user_id=?',(user_id,)).fetchone():
                 raise HTTPException(409,'This account is being deleted and cannot be re-enabled.')
             row=store.db.execute('SELECT approval_status,email,email_verified_at,password_enabled,EXISTS(SELECT 1 FROM google_identities WHERE user_id=users.id) AS google_linked FROM users WHERE id=?',(user_id,)).fetchone()
@@ -331,8 +331,8 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
         actor=auth(request,True)
         recent_auth(request,data)
         if data.get('action') not in {'pause','resume'} or data.get('expected') not in {'0','1'}:raise HTTPException(400,'Choose a valid schedule action')
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             try:operations.pause(store,actor['id'],user_id,data['action']=='pause',int(data['expected']))
             except LookupError:raise HTTPException(404,'Account not found')
             except ValueError as error:raise HTTPException(409,str(error))
@@ -342,8 +342,8 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
     def admin_cancel(request:Request,user_id:str,run_id:str, data=Depends(forms.authenticated_password)):
         actor=auth(request,True)
         recent_auth(request,data)
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             try:operations.cancel(store,actor['id'],user_id,run_id,data.get('expected'))
             except LookupError:raise HTTPException(404,'Run not found')
             except ValueError as error:raise HTTPException(409,str(error))
@@ -366,8 +366,8 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
     def retry_email(request:Request,user_id:str, data=Depends(forms.authenticated_password)):
         auth(request,True)
         recent_auth(request,data)
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             row=store.db.execute('SELECT e.status,u.active,u.approval_status FROM approval_emails e JOIN users u ON u.id=e.user_id WHERE e.user_id=?',(user_id,)).fetchone()
             if not row:raise HTTPException(404,'Approval email not found')
             if not row['active'] or row['approval_status']!='approved':raise HTTPException(409,'This account is not active')

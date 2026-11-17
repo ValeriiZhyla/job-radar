@@ -309,8 +309,8 @@ def test_poll_failure_preserves_webhook_and_records_safe_backoff(platform, failu
 
 def test_command_pipeline_uses_normal_worker_and_sends_quiet_digest(platform, monkeypatch):
     db, key, alice, _ = platform
-    from job_radar.platform import service
-    monkeypatch.setattr(service, "ingest", lambda *a, **k: [])
+    from job_radar.platform import service as service
+    monkeypatch.setattr(service.discovery, "collect", lambda *a, **k: [])
     sent = []
     def transport(request):
         sent.append(json.loads(request.content))

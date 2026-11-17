@@ -2,7 +2,7 @@
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
-from job_radar.platform import discovery, search_suggestions
+from job_radar.platform import search_suggestions
 from job_radar.platform.store import Store
 
 
@@ -17,7 +17,7 @@ def install(app, forms, db_path, auth, search_page):
             except ValueError as exc:
                 settings = store.settings(user['id'])
                 response = search_page(request, store, user['id'],
-                    entries=settings.searches or discovery.preset('backend', settings.country), errors={'form': str(exc)})
+                    entries=settings.searches, errors={'form': str(exc)})
                 response.status_code = 409
                 return response
         return RedirectResponse('/searches?suggestion='+ident+'#search-suggestions', 303)
@@ -38,7 +38,7 @@ def install(app, forms, db_path, auth, search_page):
             except (ValueError, LookupError) as exc:
                 settings = store.settings(user['id'])
                 response = search_page(request, store, user['id'],
-                    entries=settings.searches or discovery.preset('backend', settings.country), errors={'form': str(exc)})
+                    entries=settings.searches, errors={'form': str(exc)})
                 response.status_code = 409
                 return response
         return RedirectResponse('/searches?saved=1', 303)

@@ -54,9 +54,10 @@ def test_personal_search_overview_history_and_recovery_flows(platform,width):
         row.get_by_label('Preset name',exact=True).fill('Renamed private library')
         row.get_by_role('button',name='Rename',exact=True).click()
         page.wait_for_load_state('load')
-        page.wait_for_function('document.documentElement.classList.contains("enhanced")')  # Edit after deferred listeners are ready.
+        page.wait_for_function('() => document.documentElement.classList.contains("enhanced")')  # Edit after deferred listeners are ready.
         row=page.locator('.preset-row').filter(has=page.get_by_text('Renamed private library',exact=True))
         page.locator('[name="0_query"]').fill('unsaved query')
+        assert page.locator('[name="0_query"]').evaluate('input => input.form !== null')
         page.once('dialog',lambda dialog:dialog.dismiss())
         row.get_by_role('button',name='Apply',exact=True).click()
         expect(page.locator('[name="0_query"]')).to_have_value('unsaved query')

@@ -66,8 +66,8 @@ def install(app, db_path, render, form, auth, detail, read_page):
         user = auth(request)
         data = await form(request)
         def update():
-            with Store(db_path) as store, store.db:
-                store.db.execute('BEGIN IMMEDIATE')
+            with Store(db_path) as store, store.transaction():
+
                 applications.update(store, user['id'], job_id, data.get('revision'), str(data.get('action', '')), data)
         try:
             await run_in_threadpool(update)

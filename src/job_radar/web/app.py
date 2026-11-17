@@ -1,5 +1,4 @@
 import hashlib
-import json
 import os
 import re
 import secrets
@@ -8,7 +7,6 @@ from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
 from urllib.parse import urlencode
-
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.concurrency import run_in_threadpool
@@ -17,25 +15,47 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.datastructures import QueryParams
-
-from job_radar.platform.bot import controller
-from job_radar.platform.models import RETIRED_CRITERION_IDS, Criterion, Settings
-from job_radar.platform.profile import PROFILE_FIELDS, PROFILE_SECTIONS, PREFERENCE_FIELDS, PREFERENCE_PATHS, update_profile
-from job_radar.platform.providers import OPENROUTER_MODELS, OPENROUTER_JEV_MODELS, UNAVAILABLE_TEXT_MODELS
-from job_radar.platform.provider_protocol import CODES as PROVIDER_CODES, SCOPES as PROVIDER_SCOPES
-from job_radar.platform.security import DUMMY_HASH, SECRET_KINDS, Vault, digest, password_hash, password_matches
-from job_radar.platform.service import estimate_work, inbox
+from job_radar.platform.profile import PREFERENCE_PATHS
+from job_radar.platform.security import Vault, digest, password_matches
+from job_radar.platform.service import inbox
 from job_radar.platform.queue import QUEUE_REASONS
-from job_radar.platform.job_states import JOB_STATES, LEGACY_VIEWS, QUEUE_LANES
-from job_radar.platform import notes, cv
+from job_radar.platform.job_states import JOB_STATES, QUEUE_LANES
+from job_radar.platform import cv
 from job_radar.platform.store import Store
 from job_radar.platform import sessions
-from job_radar.platform import accounts, applications, google_auth, email_digests, mail, scheduling, unsubscribe
-from job_radar.platform import connections as connection_api
+from job_radar.platform import applications, google_auth
+from job_radar.web.navigation import destination, inbox_url, list_destination, job_url
+from job_radar.web.opportunities import RESULT_LABELS
+from fastapi import Depends, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from job_radar.platform.security import DUMMY_HASH, digest, password_hash, password_matches
+from job_radar.platform import accounts, unsubscribe
+from job_radar.web.navigation import destination
+import json
+from fastapi.responses import JSONResponse, RedirectResponse
+from starlette.datastructures import QueryParams
+from job_radar.platform.security import digest
+from job_radar.platform.job_states import JOB_STATES, LEGACY_VIEWS
+from job_radar.platform import notes
+from job_radar.platform import applications
 from job_radar.web.navigation import destination, inbox_url, opportunities_url, list_destination, job_url, detail_destination
-from job_radar.web.opportunities import INBOX_VIEWS, MATCH_VIEWS, RESULT_LABELS, processing_result, legacy_shortlist, activity_ids, position_state
+from job_radar.web.opportunities import INBOX_VIEWS, MATCH_VIEWS, processing_result, legacy_shortlist, activity_ids, position_state
 from job_radar.storage.repository import now
+from job_radar.platform.models import Criterion, Settings
+from job_radar.platform.profile import PROFILE_FIELDS, PROFILE_SECTIONS, PREFERENCE_FIELDS, PREFERENCE_PATHS, update_profile
+from job_radar.platform.bot import controller
+from job_radar.platform.models import Settings
+from job_radar.platform.providers import OPENROUTER_MODELS, OPENROUTER_JEV_MODELS, UNAVAILABLE_TEXT_MODELS
+from job_radar.platform.security import SECRET_KINDS, digest
+from job_radar.platform import mail, scheduling
+from job_radar.platform import connections as connection_api
+from job_radar.platform.provider_protocol import CODES as PROVIDER_CODES, SCOPES as PROVIDER_SCOPES
+from job_radar.platform.service import estimate_work
+from job_radar.platform import accounts, email_digests
+from job_radar.platform.security import password_hash, password_matches
+
+
+
 
 ROOT = Path(__file__).parent
 # Only these content-addressed, public files may outlive a deployment in cache.
@@ -219,10 +239,10 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 raise HTTPException(429,'Too many confirmation attempts. Try again in 15 minutes.')
             row=store.db.execute('SELECT password_hash,active FROM users WHERE id=?',(user['id'],)).fetchone()
             if not row or not row['active'] or not password_matches(row['password_hash'],str(data.get('current_password',''))):
-                with store.db:
+                with store.transaction():
                     store.db.execute('INSERT INTO login_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET failures=CASE WHEN reset_at<? THEN 1 ELSE failures+1 END,reset_at=CASE WHEN reset_at<? THEN excluded.reset_at ELSE reset_at END',(key,stamp+900,stamp,stamp))
                 raise HTTPException(400,'Current password was not accepted')
-            with store.db:
+            with store.transaction():
                 store.db.execute('UPDATE session_devices SET authenticated_at=? WHERE id=? AND user_id=?',(stamp,user['session_id'],user['id']))
                 store.db.execute('DELETE FROM login_attempts WHERE key=?',(key,))
         request.state.user['authenticated_at']=stamp
@@ -305,7 +325,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             raise HTTPException(400, 'Invalid destination')
         if target == '/' or target.startswith('/?'):
             query = inbox_url(target.partition('?')[2].partition('#')[0]).partition('?')[2]
-            with Store(db_path) as store, store.db:
+            with Store(db_path) as store, store.transaction():
                 store.db.execute('INSERT INTO workspace_state (user_id,inbox_query) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET inbox_query=excluded.inbox_query', (user['id'], query))
         return JSONResponse({'owner': user['id'], 'ui': templates.env.globals['ui_version']})
 
@@ -315,16 +335,22 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             store.db.execute("SELECT 1").fetchone()
         return {"status": "ok"}
 
+
+
+
+
+
+
     @read_page("/login")
     def login_page(request: Request):
-        destination = login_destination(request.query_params.get("next"))
+        next_url = destination(request.query_params.get("next"))
         if request.state.user:
-            return RedirectResponse(destination, 303)
+            return RedirectResponse(next_url, 303)
         existing=request.cookies.get('jr_login_csrf','')
         token=existing if re.fullmatch(r'[A-Za-z0-9_-]{43}',existing) else secrets.token_urlsafe(32)
         with Store(db_path) as store:
             empty = not accounts.has_admin(store)
-        response = render(request, "login.html", csrf=token, empty=empty, destination=destination)
+        response = render(request, "login.html", csrf=token, empty=empty, destination=next_url)
         response.set_cookie("jr_login_csrf", token, httponly=True, secure=secure_cookies, samesite="strict", max_age=3600)
         return response
 
@@ -372,11 +398,11 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             if row and valid and row['password_enabled'] and row['approval_status']=='pending':
                 return render(request,'auth_result.html',heading='Waiting for approval',message='Your account is waiting for administrator approval. We’ll email you when it is ready. You can then sign in and set up your own keys.')
             if not row or not valid or not row["active"]:
-                with store.db:
+                with store.transaction():
                     for attempt_key in [key, ip_key]:
                         store.db.execute("INSERT INTO login_attempts VALUES (?,1,?) ON CONFLICT(key) DO UPDATE SET failures=CASE WHEN reset_at<? THEN 1 ELSE failures+1 END,reset_at=CASE WHEN reset_at<? THEN excluded.reset_at ELSE reset_at END", (attempt_key, time.time()+900, time.time(), time.time()))
                 raise HTTPException(400, "Email or password was not accepted.")
-            with store.db:
+            with store.transaction():
                 store.db.execute("DELETE FROM login_attempts WHERE key=?", (key,))
                 store.db.execute("DELETE FROM sessions WHERE expires_at<?", (time.time(),))
             state=store.db.execute('SELECT setup_complete FROM workspace_state WHERE user_id=?',(row['id'],)).fetchone()
@@ -392,7 +418,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             if user.get('session_id'):
                 sessions.revoke(store,user['id'],user['session_id'])
             else:
-                with store.db:
+                with store.transaction():
                     store.db.execute("DELETE FROM sessions WHERE token_hash=?",(digest(request.cookies.get('jr_session','')),))
         response = RedirectResponse("/login", 303)
         response.delete_cookie("jr_session")
@@ -436,7 +462,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         with Store(db_path) as store:
             remembered=store.db.execute('SELECT inbox_query FROM workspace_state WHERE user_id=?',(user['id'],)).fetchone()
             if not shortlist and params.get('reset')=='1':
-                with store.db:
+                with store.transaction():
                     store.db.execute("INSERT INTO workspace_state (user_id,inbox_query) VALUES (?,'') ON CONFLICT(user_id) DO UPDATE SET inbox_query=''",(user['id'],))
                 return RedirectResponse('/',303)
             if not shortlist and not query_string and remembered and remembered[0]:
@@ -447,7 +473,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                 params = QueryParams(query_string)
             current_query=inbox_url(query_string).partition('?')[2]
             if not shortlist and not request.headers.get('x-job-radar-refresh') and not request.headers.get('x-job-radar-prefetch'):
-                with store.db:
+                with store.transaction():
                     store.db.execute('INSERT INTO workspace_state (user_id,inbox_query) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET inbox_query=excluded.inbox_query',(user['id'],current_query))
             settings = store.settings(user["id"])
             items = workspace_inbox(store, user["id"], settings)
@@ -471,7 +497,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         if segment:
             items = [j for j in items if j["id"] in ids]
         after = params.get("after", "")[:10]
-        items = [j for j in items if (not q or q in (j["title"] + " " + j["company"] + " " + j["notes"]).lower()) and (not label or label in str(j["labels"] + j['company_marks']['labels'] + list(j["criterion_values"].values())).lower()) and (not after or j["first_seen_at"][:10] >= after)]
+        items = [j for j in items if (not q or q in (j["title"] + " " + j["company"] + " " + j["notes"]).lower()) and (not label or label in str(j['labels'] + list(j['criterion_values'].values())).lower()) and (not after or j["first_seen_at"][:10] >= after)]
         if shortlist:
             view=view if view in MATCH_VIEWS else 'want_to_apply'
             items=[j for j in items if j['state']==view]
@@ -514,8 +540,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         expected=str(data.get('expected',''))
         if state not in JOB_STATES or expected not in JOB_STATES:
             raise HTTPException(400,'Choose a valid application status.')
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             if not store.db.execute('SELECT 1 FROM jobs WHERE id=?',(job_id,)).fetchone():
                 raise HTTPException(404,'Vacancy not found')
             previous=store.db.execute('SELECT state FROM user_jobs WHERE user_id=? AND job_id=?',(user['id'],job_id)).fetchone()
@@ -663,8 +689,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                     elif c.kind != "rating" and value not in ({"met", "unmet", "unknown"} if c.kind == "requirement" else set(c.options) | {"unknown"}):
                         raise HTTPException(400, "Invalid override")
                     overrides[c.id] = value
-            with store.db:
-                store.db.execute('BEGIN IMMEDIATE')
+            with store.transaction():
+
                 previous=store.db.execute('SELECT state,notes FROM user_jobs WHERE user_id=? AND job_id=?',(user['id'],job_id)).fetchone()
                 if 'notes_hash' in data and data['notes_hash']!=digest(previous['notes'] if previous else ''):
                     raise HTTPException(409,'These position notes changed in another tab. Reload before editing them again.')
@@ -693,9 +719,6 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         from job_radar.platform import search_preferences
         preference_data=getattr(request.state,'preference_form',{})
         collection=getattr(request.state,'collection_draft',None) or search_preferences.form_draft(stored,preference_data,section)
-        if section == 'education':
-            from job_radar.platform.profile import education_text
-            settings['education'] = education_text(stored)
         draft=getattr(request.state,'safe_form',{})
         for key in PREFERENCE_FIELDS[section]:
             if key in draft:
@@ -714,14 +737,12 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             except cv.CVError as exc: document_error = str(exc)
         shown_section = 'cv' if section == 'profile' else section
         from job_radar.platform import locations, destination_locations
-        try: location_rules=[search_preferences.LocationRule.model_validate(r) for r in collection['locations']]
-        except ValueError: location_rules=None
         return render(request, "preferences.html", settings=settings, section=shown_section,
             profile_sections=PROFILE_SECTIONS,document=document,document_text=document_text,document_error=document_error,
             country_names=locations.COUNTRIES,
-            location_editor=destination_locations.draft(stored,preference_data,location_rules) if section=='location' else None,
-            collection=collection,collection_regions=search_preferences.REGIONS,employment_types=search_preferences.EMPLOYMENT,
-            posting_languages=search_preferences.LANGUAGES | {v:v for v in collection['posting_languages'] if v not in search_preferences.LANGUAGES},
+            location_editor=destination_locations.draft(stored,preference_data) if section=='location' else None,
+            collection=collection,employment_types=search_preferences.EMPLOYMENT,
+            posting_languages=search_preferences.LANGUAGES | {v:v for v in collection['languages'] if v not in search_preferences.LANGUAGES},
             active='preferences' if section=='profile' or section in PROFILE_SECTIONS else 'preferences_'+section)
 
     @app.get('/weights')
@@ -739,69 +760,25 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         from job_radar.platform import search_preferences
         request.state.preference_form=data
         action=str(data.get('action','save'))
-        if section=='location' and data.get('location_editor_version') in {'3','4'} and action!='save':
+        if section == 'location' and action != 'save':
             from job_radar.platform.destination_locations import edit
-            try:request.state.preference_form=edit(data,action)
-            except ValueError as exc:raise HTTPException(400,str(exc)) from None
-            return preference_page(request)
-        if section=='location' and data.get('location_editor_version')=='2' and action!='save':
-            from job_radar.platform import locations
             try:
-                rows=locations.office_rows(data)
-                if action=='add_office' and len(rows)<100:rows.append({'place':'','hybrid':True,'onsite':True})
-                elif action.startswith('remove_office:') and action.partition(':')[2].isascii() and action.partition(':')[2].isdecimal() and len(action.partition(':')[2])<=2 and int(action.partition(':')[2])<len(rows):rows.pop(int(action.partition(':')[2]))
-                else:raise ValueError('Keep up to 100 office places.')
-            except ValueError as exc:raise HTTPException(400,str(exc)) from None
-            draft={k:v for k,v in data.items() if not k.startswith('office_')}
-            draft['office_count']=str(len(rows))
-            for i,row in enumerate(rows):
-                draft[f'office_{i}_place']=row['place']
-                for mode in ('hybrid','onsite'):
-                    if row[mode]:draft[f'office_{i}_{mode}']='on'
-            request.state.preference_form=draft
+                request.state.preference_form = edit(data, action)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from None
             return preference_page(request)
-        if section=='location' and action!='save':
-            with Store(db_path) as store:current=store.settings(user['id'])
-            draft=search_preferences.form_draft(current,data,section)
-            if action=='add_location' and len(draft['locations'])<5:
-                draft['locations'].append(search_preferences.LocationRule(countries=[current.country]).model_dump())
-            elif action.startswith('remove_location:') and len(action.partition(':')[2])==1 and action.partition(':')[2] in '01234':
-                index=int(action.partition(':')[2])
-                if len(draft['locations'])<=1 or not 0<=index<len(draft['locations']):raise HTTPException(400,'Keep at least one location rule.')
-                draft['locations'].pop(index)
-            else:raise HTTPException(400,'Keep between one and five location rules.')
-            request.state.collection_draft=draft
-            return preference_page(request)
-        with Store(db_path) as store, store.db:
+        with Store(db_path) as store, store.transaction():
             # Merge only this section under a short lock, so separate pages do
             # not overwrite each other's settings or concurrent criterion edits.
-            store.db.execute('BEGIN IMMEDIATE')
+
             current=store.settings(user['id'])
             values = current.model_dump()
-            if section=='location' and data.get('location_setup_present')=='1':
-                from job_radar.platform import locations, discovery
-                if current.location_setup and current.location_setup.destinations is not None and (data.get('location_editor_version') not in {'3','4'} or
-                        current.location_setup.simple_destinations and data.get('location_editor_version')!='4'):
-                    raise HTTPException(409,'Location preferences changed. Reload this page to edit destination rules.')
-                try:
-                    values['country']=locations.country(data.get('country',''))
-                    values['location_setup']=locations.from_form(data)
-                except ValueError as exc:
-                    message=exc.errors()[0]['msg'].removeprefix('Value error, ') if hasattr(exc,'errors') else str(exc)
-                    raise HTTPException(400,message) from None
-                if data.get('location_editor_version') not in {'2','3','4'} and current.location_setup:
-                    values['location_setup'].base_city=current.location_setup.base_city
-                    values['location_setup'].remote_excluded_countries=current.location_setup.remote_excluded_countries
-                if current.searches is None:
-                    discovery.retain_legacy_pool(store,user['id'])
-                    values['searches']=discovery.role_searches(discovery.legacy_plan(current.country))
+            if section == 'location':
+                from job_radar.platform import locations, destination_locations
+                values['country'] = locations.country(data.get('country', ''))
+                values['location_setup'] = destination_locations.from_form(data)
             if section == 'cv': raise HTTPException(400,'Use the CV upload or remove action.')
             if section == 'profile' or section in PROFILE_SECTIONS:
-                if section == 'education' and 'education' in data:
-                    # The editor includes the old details in its one text field.
-                    # Clear retired fields only on explicit section submission.
-                    for field in ('education_institutions', 'education_focus', 'education_interests'):
-                        values[field] = ''
                 settings = update_profile(values, data, fields=PREFERENCE_FIELDS[section])
             else:
                 for key in PREFERENCE_FIELDS[section]:
@@ -811,7 +788,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                                 raise HTTPException(400, 'Choose whether equity is expected.')
                             values[key] = data[key] == 'on'
                         else:
-                            if key!='country' or not (section=='location' and data.get('location_setup_present')=='1'):
+                            if key != 'country' or section != 'location':
                                 values[key] = str(data[key]).strip()
                 if section == 'compensation' and 'equity_expected_present' in data and 'equity_expected' not in data:
                     values['equity_expected'] = False
@@ -821,14 +798,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                             c['weight'] = data['weight_'+c['id']]
                 if section in {'location','search'}:
                     values['search_preferences']=search_preferences.merge(current,data,section)
-                if section == 'search' and data.get('language_selector_present') == '1' and current.searches is None:
-                    from job_radar.platform import discovery
-                    discovery.retain_legacy_pool(store,user['id'])
-                    values['searches']=discovery.legacy_plan(current.country)
                 settings = Settings.model_validate(values)
-            if settings.profile_version == 3:
-                from job_radar.platform.profile import ready
-                store.db.execute('INSERT INTO workspace_state(user_id,setup_complete) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET setup_complete=excluded.setup_complete',(user['id'],int(ready(settings))))
+            from job_radar.platform.profile import ready
+            store.db.execute('INSERT INTO workspace_state(user_id,setup_complete) VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET setup_complete=excluded.setup_complete',(user['id'],int(ready(settings))))
             store.save_settings(user["id"], settings)
         return RedirectResponse(request.url.path+"?saved=1", 303)
 
@@ -851,8 +823,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     @app.post('/setup')
     def finish_setup(request:Request, data=Depends(forms.authenticated)):
         user=auth(request)
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             values=store.settings(user['id']).model_dump()
             settings=update_profile(values,data,setup=True)
             store.save_settings(user['id'],settings)
@@ -862,7 +834,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     def criteria_catalog(settings):
         # Defaults are templates, never shared mutable user settings. Missing
         # defaults stay disabled until this owner explicitly enables them.
-        return {c.id:c for c in Settings(profile_version=settings.profile_version,location_setup=settings.location_setup).criteria}
+        return {c.id:c for c in Settings().criteria}
 
     @read_page("/criteria")
     def criteria_page(request: Request):
@@ -887,8 +859,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         user=auth(request)
         if data.get('enabled') not in {'on','off'}:
             raise HTTPException(400,'Choose whether to enable or disable this criterion.')
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             settings=store.settings(user['id'])
             existing=next((c for c in settings.criteria if c.id==criterion_id),None)
             template=criteria_catalog(settings).get(criterion_id)
@@ -907,8 +879,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     @app.post("/criteria/{criterion_id}")
     def save_criterion(request: Request, criterion_id: str, data=Depends(forms.authenticated)):
         user = auth(request)
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             settings = store.settings(user["id"])
             catalog=criteria_catalog(settings)
             if criterion_id == "new":
@@ -919,8 +891,6 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                     criterion_id='custom_'+secrets.token_hex(16)
             elif criterion_id not in catalog and not any(c.id==criterion_id for c in settings.criteria):
                 raise HTTPException(404,'Criterion not found')
-            if criterion_id in RETIRED_CRITERION_IDS:
-                raise HTTPException(400, "This automatic criterion is retired. Use company notes or interview questions instead.")
             if data.get("action") == "delete":
                 if criterion_id in catalog:
                     raise HTTPException(400,'Default criteria can be disabled instead.')
@@ -993,12 +963,12 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         recent_auth(request,data)
         with Store(db_path) as store:
             if data.get("action") == "delete":
-                with store.db:
+                with store.transaction():
                     store.db.execute("DELETE FROM user_secrets WHERE user_id=? AND kind=?", (user["id"], kind))
             elif str(data.get("token", "")).strip():
                 store.save_secret(user["id"], kind, str(data["token"]).strip(), vault)
             if data.get('action')=='delete' or str(data.get('token','')).strip():
-                with store.db:
+                with store.transaction():
                     store.db.execute('DELETE FROM connection_checks WHERE user_id=? AND kind=?',(user['id'],kind))
                     if kind=='telegram':
                         store.db.execute('DELETE FROM telegram_links WHERE user_id=?',(user['id'],))
@@ -1020,7 +990,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             raise HTTPException(400,'Save your credential before checking it.')
         result=await connection_api.check(kind,token,app.state.connection_transport)
         def save():
-            with Store(db_path) as store,store.db:
+            with Store(db_path) as store,store.transaction():
                 if store.secret_status(user['id']).get(kind)==updated:
                     store.db.execute('INSERT INTO connection_checks VALUES (?,?,?,?,?) ON CONFLICT(user_id,kind) DO UPDATE SET secret_updated_at=excluded.secret_updated_at,status=excluded.status,checked_at=excluded.checked_at',(user['id'],kind,updated,result['status'],now()))
         await run_in_threadpool(save)
@@ -1043,7 +1013,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         code=secrets.token_urlsafe(32)
         stamp=time.time()
         def save():
-            with Store(db_path) as store,store.db:
+            with Store(db_path) as store,store.transaction():
                 if store.secret(user['id'],'telegram',vault)!=token:
                     raise HTTPException(409,'The bot token changed. Start linking again.')
                 store.db.execute('INSERT INTO telegram_links VALUES (?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET bot_key=excluded.bot_key,code_hash=excluded.code_hash,created_at=excluded.created_at,expires_at=excluded.expires_at',(user['id'],digest(token),digest(code),stamp,stamp+600))
@@ -1053,7 +1023,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     @app.post('/connections/telegram/link/cancel')
     def cancel_telegram_link(request:Request, data=Depends(forms.authenticated)):
         user=auth(request)
-        with Store(db_path) as store,store.db:
+        with Store(db_path) as store,store.transaction():
             store.db.execute('DELETE FROM telegram_links WHERE user_id=?',(user['id'],))
         return RedirectResponse('/connections?section=telegram&saved=1',303)
 
@@ -1097,8 +1067,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         with Store(db_path) as store:
             _,sensitive=merge(store.settings(user['id']))
         if sensitive:recent_auth(request,data)
-        with Store(db_path) as store,store.db:
-            store.db.execute('BEGIN IMMEDIATE')
+        with Store(db_path) as store,store.transaction():
+
             settings,sensitive=merge(store.settings(user['id']))
             if sensitive and time.time()-(user.get('authenticated_at') or 0)>sessions.RECENT_AUTH:
                 raise HTTPException(428,'Settings changed. Confirm your password and submit again.')
@@ -1175,9 +1145,6 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             run["progress"] = json.loads(run["progress_json"])
             results = store.run_results(user["id"], run_id)
             provider_requests = store.provider_diagnostics(user['id'], run_id)
-            research = [dict(r) for r in store.db.execute("SELECT a.*,c.source_name FROM company_research_attempts a JOIN companies c ON c.id=a.company_id WHERE a.user_id=? AND a.run_id=? ORDER BY a.id", (user["id"], run_id))]
-            for attempt in research:
-                attempt['sources'] = json.loads(attempt['sources_json'])
             results.sort(key=lambda j: (not j["pending"], j["match"] if j["match"] is not None else -1), reverse=True)
             deliveries = []
             for raw in store.db.execute("SELECT id,status,payload_json FROM deliveries WHERE run_id=? AND user_id=? ORDER BY id", (run_id, user["id"])):
@@ -1200,13 +1167,13 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         historical = json.loads(run["settings_json"])
         return render(request, "run_detail.html", run=run, results=results[(page-1)*24:page*24], total=len(results), page=page,
                       pages=max(1, (len(results)+23)//24), deliveries=deliveries,email_deliveries=email_deliveries,email_errors=email_digests.ERRORS,emailing=any(d["status"] in {"queued","sending"} for d in email_deliveries), original_run=original_run,
-                      collection=collection, research=research, provider_requests=provider_requests, provider_codes=PROVIDER_CODES, provider_scopes=PROVIDER_SCOPES,
+                      collection=collection, provider_requests=provider_requests, provider_codes=PROVIDER_CODES, provider_scopes=PROVIDER_SCOPES,
                       criteria={c["id"]: c for c in historical.get("criteria", []) if isinstance(c, dict) and isinstance(c.get("id"), str)})
 
     @app.post("/runs/{run_id}/cancel")
     def cancel_run(request: Request, run_id: str, data=Depends(forms.authenticated)):
         user = auth(request)
-        with Store(db_path) as store, store.db:
+        with Store(db_path) as store, store.transaction():
             store.db.execute("UPDATE app_runs SET status=CASE WHEN status='queued' THEN 'cancelled' ELSE 'cancel_requested' END,ended_at=CASE WHEN status='queued' THEN ? ELSE ended_at END WHERE id=? AND user_id=? AND status IN ('queued','running')", (now(),run_id,user["id"]))
         return RedirectResponse("/runs", 303)
 
@@ -1241,7 +1208,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
                     job['application']=applications.get(store,user['id'],job['id'],history=True,history_limit=None)
         with Store(db_path) as store:
             entries=notes.company_notes(store,user['id'])
-        return JSONResponse([{k: j[k] for k in ["id", "public_slug", "title", "company", "url", "state", "notes", "labels", "overrides", "company_marks", "effective_overrides", "assessment", "ranking", "stale", "application"]} |
+        return JSONResponse([{k: j[k] for k in ["id", "public_slug", "title", "company", "url", "state", "notes", "labels", "overrides", "effective_overrides", "assessment", "ranking", "stale", "application"]} |
             {'company_notes':[n for n in entries if j['company_record'] and n['company_id']==j['company_record']['id']]} for j in jobs], headers={"Content-Disposition": 'attachment; filename="job-radar.json"'})
 
     @read_page("/account")
@@ -1272,7 +1239,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             if user['password_enabled'] and not password_matches(row[0], str(data.get("current", ""))):
                 raise HTTPException(400, "Current password was not accepted")
             encoded = password_hash(str(data.get("password", "")))
-            with store.db:
+            with store.transaction():
                 from job_radar.platform.password_recovery import cancel
                 cancel(store,user["id"])
                 store.db.execute("UPDATE users SET password_hash=?,password_enabled=1 WHERE id=?", (encoded, user["id"]))
@@ -1281,6 +1248,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         response = RedirectResponse("/login", 303)
         response.delete_cookie("jr_session")
         return response
+
 
     from job_radar.web.workspace_routes import install as install_workspace
     install_workspace(app,forms,db_path,vault,render,auth,recent_auth,read_page)

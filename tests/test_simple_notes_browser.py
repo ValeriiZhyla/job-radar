@@ -19,7 +19,8 @@ def test_notes_from_positions_private_library_and_tracking(platform,row,width,ja
     from playwright.sync_api import sync_playwright,expect
     db,_,alice,bob=platform
     with Store(db) as store:
-        store.upsert(row|{'public_slug':'other-position','title':'Platform Engineer — distributed systems, infrastructure and developer tools'},'S01')
+        job_id,_=store.upsert(row|{'public_slug':'other-position','title':'Platform Engineer — distributed systems, infrastructure and developer tools'},'S01')
+        store.db.execute("INSERT INTO user_discoveries VALUES (?,?,'fixture')",(alice,job_id))
         store.db.commit();token=sessions.issue(store,alice)
     directory=Path('/tmp/job-radar-simple-notes');directory.mkdir(exist_ok=True)
     with dashboard_server(platform) as origin,sync_playwright() as pw:

@@ -44,12 +44,10 @@ function initializeView() {
   registerForms();
   initializeLocations();
   initializeLanguages();
-  document.querySelectorAll('[data-criterion-kind], [name="screening"], [data-application-outcome], [data-search-geography], [data-location-area]').forEach(select => {
+  document.querySelectorAll('[data-criterion-kind], [name="screening"], [data-application-outcome]').forEach(select => {
     if (initialized.has(select)) return;
     initialized.add(select);
     const update = () => {
-      if (select.matches('[data-search-geography]')) select.closest('.search-editor').querySelectorAll('[data-location-filter]').forEach(field => { field.hidden = field.dataset.locationFilter !== select.value; });
-      if (select.matches('[data-location-area]')) select.closest('.location-rule').querySelectorAll('[data-area-field]').forEach(field => { field.hidden = field.dataset.areaField !== select.value; });
       if (select.matches('[data-criterion-kind]')) select.form.querySelectorAll('[data-kind-fields]').forEach(group => { group.hidden = group.dataset.kindFields !== select.value; });
       if (select.name === 'screening') document.querySelectorAll('[data-screening-details]').forEach(group => { group.hidden = select.value !== 'jev'; });
       if (select.matches('[data-application-outcome]') && ['offer_accepted','offer_declined'].includes(select.value)) select.form.querySelector('[data-closing-stage]').value = 'offer';
@@ -68,8 +66,6 @@ function initializeLanguages() {
     const options = [...picker.querySelectorAll('[data-language-option]')];
     filter.hidden = false;
     const update = () => {
-      if (select.matches('[data-search-geography]')) select.closest('.search-editor').querySelectorAll('[data-location-filter]').forEach(field => { field.hidden = field.dataset.locationFilter !== select.value; });
-      if (select.matches('[data-location-area]')) select.closest('.location-rule').querySelectorAll('[data-area-field]').forEach(field => { field.hidden = field.dataset.areaField !== select.value; });
       const selected = options.filter(row => row.querySelector('input').checked);
       picker.querySelector('[data-language-summary]').textContent = selected.map(row => row.textContent.trim()).join(', ') || 'Choose languages';
       const term = filter.value.trim().toLocaleLowerCase();
