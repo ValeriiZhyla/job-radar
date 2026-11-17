@@ -65,6 +65,8 @@ def test_baselines_are_owner_scoped_bounded_copied_and_invalidated(platform, mon
         relocated = job | {'raw_payload': json.dumps({'enrichment':{'relocation':'required'}})}
         result = a(relocated)
         assert next(f.value for f in result.findings if f.criterion_id=='location') == 'unknown'
+        assert len(calls) == 2  # Retired relocation metadata is not a dashboard input.
+        a(job | {'work_mode':'onsite'})
         assert len(calls) == 3
         a(job | {'description':'Materially changed scope.', 'content_hash':'new-material-hash'})
         assert len(calls) == 4 and len(cache.entries) <= 2 and cache.size <= cache.max_bytes

@@ -4,6 +4,8 @@ Date: 2026-11-17
 
 Status: Complete.
 
+Follow-up: the [current-version review](current-version-review-2026-11-17.md) found five additional correctness/reliability issues at `8419c92`. Implementation completion and the passing checks below do not mean the current version has no unresolved findings.
+
 Implementation commits: `2ab6328` (browser boundaries), `00ead93` (current contract/schema), `c7b38a6` (workflow modules), `ffc1ea8` (strict provider numeric boundaries). The final documentation/formatting delta is reviewed separately and changes no executable behavior.
 
 Scope: the authorized [refactoring plan](../docs/refactoring-plan.md), building on review-remediation commit `68512bd`. This is an implementation review and regression verification, not an independent audit.
@@ -28,6 +30,6 @@ The [entity inventory](../docs/schema-inventory.md) records ownership, consumers
 
 Evidence logs retained locally under `/tmp/job-radar-`: `refactor-tests-final.txt`, `refactor-delta-3.txt`, `refactor-source-delta.txt`, `refactor-browsers-final.txt`, `refactor-browser-delta-final.txt`, `refactor-benchmark.txt`, `refactor-type-boundary-final.txt`, `contract-index-tests.txt`, `refactor-build-final.txt`, and the `refactor-compose-*` logs. Counts above describe distinct supported cases; overlapping follow-ups are not added to the full-suite count.
 
-Focused final review covered snapshot rejection and paid keys; tenant visibility and plain-note isolation; CV/key retention and purge; transaction/revision ownership; durable retry/cost/channel behavior; baseline initialization/refusal and reset scope; route dependencies; native/enhanced browser behavior; and packaging/Compose boundaries. No unresolved findings remain within the refactoring plan. Release still requires an explicit operator choice about any pre-baseline development dataset; no automatic upgrade/import is supplied.
+Focused final review covered snapshot rejection and paid keys; tenant visibility and plain-note isolation; CV/key retention and purge; transaction/revision ownership; durable retry/cost/channel behavior; baseline initialization/refusal and reset scope; route dependencies; native/enhanced browser behavior; and packaging/Compose boundaries. The subsequent current-version review identifies remaining defects missed by this verification. Release still requires an explicit operator choice about any pre-baseline development dataset; no automatic upgrade/import is supplied.
 
 Machine-readable evidence: [verification JSON](prelaunch-refactoring-2026-11-17.json).

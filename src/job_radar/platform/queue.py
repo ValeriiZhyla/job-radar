@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from job_radar.platform.evaluation import rule_assessment, key_builder
-from job_radar.platform.models import Assessment, score
+from job_radar.platform.models import Assessment, assessment_complete, score
 from job_radar.platform.job_states import AUTOMATICALLY_DEFERRED_STATES
 from job_radar.platform import discovery, attempts
 
@@ -95,11 +95,11 @@ def plan_queue(store, user_id, settings, target_job_id=None, run_id=None, at=Non
             if inputs is None:
                 screened = store.db.execute("SELECT result_json FROM evaluations WHERE user_id=? AND job_id=? AND evaluation_key=?", (user_id, job["id"], screen)).fetchone()
         assessment = Assessment.model_validate_json((cached or screened)[0]) if cached or screened else baseline(job)
-        complete = bool(cached) and assessment.stage == "complete"
+        overrides = json.loads(job['overrides_json'] or '{}')
+        complete = bool(cached) and assessment_complete(assessment.model_dump(), settings, overrides)
         meta = queue_metadata(job, settings, at, explicit=target_job_id is not None)
         if not complete and not meta['deferred']:
             meta['deferred']=attempts.pending_reason(store,user_id,job,settings,run_id=run_id,at=at.timestamp(),inputs=inputs,final_key=key,screen_key=screen)
-        overrides = json.loads(job["overrides_json"] or "{}")
         rank = score(assessment.model_dump(), settings, overrides)
         components = rank["components"]
         weight = sum(c["weight"] for c in components)

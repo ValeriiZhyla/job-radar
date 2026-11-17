@@ -177,7 +177,29 @@ class Assessment(BaseModel):
     product_caution: BenefitFlag = Field(default_factory=lambda: BenefitFlag(reason='No product anti-interest overlap established.'))
     provider: str = "rules"
     model: str = "deterministic"
-    stage: Literal["screened", "complete"] = "complete"
+    stage: Literal["screened", "complete", "brief_skipped"] = "complete"
+
+
+def confirmed_requirement_failure(assessment: dict, settings: Settings, overrides: dict | None = None) -> bool:
+    findings = {finding['criterion_id']: finding for finding in assessment.get('findings', [])}
+    overrides = overrides or {}
+    return any(
+        (overrides[c.id] == 'unmet' if c.id in overrides else
+         findings.get(c.id, {}).get('value') == 'unmet' and findings[c.id].get('confidence', 0) >= settings.reject_threshold)
+        for c in settings.active_criteria() if c.kind == 'requirement')
+
+
+def brief_required(assessment: dict, settings: Settings, overrides: dict | None = None) -> bool:
+    if settings.screening == 'llm':
+        return True
+    return settings.summaries and not (
+        (settings.screening == 'jev' or settings.auto_reject)
+        and confirmed_requirement_failure(assessment, settings, overrides))
+
+
+def assessment_complete(assessment: dict, settings: Settings, overrides: dict | None = None) -> bool:
+    return assessment.get('stage') == 'complete' or (
+        assessment.get('stage') == 'brief_skipped' and not brief_required(assessment, settings, overrides))
 
 
 def score(assessment: dict, settings: Settings, overrides: dict | None = None) -> dict:
@@ -223,10 +245,7 @@ def score(assessment: dict, settings: Settings, overrides: dict | None = None) -
         cautions.append('Product overlaps your anti-interests')
     coverage = known / total if total else 0
     match = round(weighted / known, 1) if known else None
-    rejected = settings.auto_reject and any(
-        (overrides[c.id] == "unmet" if c.id in overrides else
-         findings.get(c.id, {}).get("value") == "unmet" and findings[c.id].get("confidence", 0) >= settings.reject_threshold)
-        for c in settings.active_criteria() if c.kind == "requirement")
+    rejected = settings.auto_reject and confirmed_requirement_failure(assessment, settings, overrides)
     status = "excluded" if rejected else "review" if unmet or unknown or cautions or match is None else "match"
     result = {"match": None if rejected else match, "coverage": round(coverage, 3), "status": status,
             "unmet": unmet, "unknown": unknown, "components": components, "provisional": bool(unmet or unknown or coverage < 1)}

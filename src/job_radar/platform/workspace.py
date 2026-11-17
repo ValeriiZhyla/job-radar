@@ -23,13 +23,9 @@ class Baselines:
         config = fingerprint(settings.evaluation_config())
 
         def assess(job):
-            # Include normalized inputs and the ingestion content hash, plus
-            # relocation metadata that lies outside the normalized hash.
+            # Ingestion hashes every material baseline input.
             fields = {k: job.get(k) for k in ('content_hash', 'title', 'location', 'countries', 'work_mode', 'employment_type',
                 'closed_at', 'company_type', 'salary_min', 'salary_max', 'salary_currency', 'salary_period', 'salary_kind')}
-            # Ingestion hashes every normalized material field. Raw relocation
-            # is the classifier's only additional raw-payload dependency.
-            fields['relocation'] = job['_relocation'] if '_relocation' in job else (json.loads(job.get('raw_payload') or '{}').get('enrichment') or {}).get('relocation')
             key = (owner, job['id'], config, fingerprint(fields))
             with self.lock:
                 value = self.entries.pop(key, None)
@@ -84,13 +80,14 @@ class Inputs:
             FROM ai_attempts a JOIN usage_ledger l ON l.id=a.ledger_id AND l.user_id=a.user_id
             WHERE a.user_id=? ORDER BY a.ledger_id DESC''', (owner,)):
             self.attempts[(r['job_id'], r['stage'], r['semantic_key'])].append(dict(r))
-        self.results = {(r['job_id'],r['evaluation_key']):r['result_json'] for r in store.db.execute(
-            'SELECT job_id,evaluation_key,result_json FROM evaluations WHERE user_id=?', (owner,))}
+        evaluations = list(store.db.execute('SELECT job_id,evaluation_key,result_json,created_at FROM evaluations WHERE user_id=?', (owner,)))
+        self.results = {(r['job_id'],r['evaluation_key']):r['result_json'] for r in evaluations}
+        self.evaluated_at = {(r['job_id'],r['evaluation_key']):r['created_at'] for r in evaluations}
         self.cached = set(self.results)
     def signature(self, settings, rows, applications):
         # Actual row values catch edits/deletes/in-place assessment updates;
         # no TTL, MAX(timestamp), worker heartbeat or session-write heuristic.
-        return fingerprint([settings.model_dump(),[tuple(r) for r in rows],applications,
+        return fingerprint([settings.model_dump(),[list(r.values()) for r in rows],applications,
             self.companies, sorted(self.attempts.items()), sorted(self.cached)])
 
     def company(self, job):

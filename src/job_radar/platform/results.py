@@ -29,6 +29,7 @@ def record_result(store, user_id, run_id, job, assessment, settings, pending=Fal
     if queue is not None:
         snapshot["queue"] = queue
     store.save_run_result(user_id, run_id, job["id"], snapshot)
+    return snapshot
 
 
 def save_evaluation(store, user_id, job, key, assessment, settings=None, run_id=None, config=None):

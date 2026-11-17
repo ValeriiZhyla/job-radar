@@ -1,0 +1,25 @@
+# Current review remediation — 17 November 2026
+
+Status: Implemented and locally verified; exact-head PR checks/review are required before merge.
+
+Prior reviewed head: `8419c9224d3868ff07453f6711e81dffc9ab99d4`.
+
+The five findings in the [current-version review](current-version-review-2026-11-17.md) are addressed:
+
+1. Live manual requirement corrections now govern brief selection and the same shared failure policy used for exclusion. Run exclusion counts come from the stored corrected snapshot. An explicit `brief_skipped` assessment stage allows a subsequent authorized run to recover a skipped brief after a correction, reusing screening. Reads and edits never launch work.
+2. Inbox and application-time score snapshots select the current owner/job/semantic-key evaluation. Prepared reads fingerprint the selected payload and timestamp, including in-place edits to an older matching cache.
+3. Dashboard attendance uses generic posting evidence independently of CLI geography and role pools. The CLI uses the same unchanged attendance extraction with its own opportunity/eligibility policy. Retired raw relocation metadata no longer invalidates dashboard baselines; CLI version changes do not invalidate dashboard paid keys.
+4. Every supplied raw Jev score/confidence is checked before scaling or reduction. Invalid types, booleans, non-finite numbers, out-of-range confidences and huge scores fail safely. Numeric zero remains valid.
+5. Vault creation writes/syncs a private temporary key before atomic no-replacement publication and directory sync. Concurrent creators use the winning complete key; interrupted creation cannot leave an invalid final key. Existing invalid keys and symlinks are refused without replacement.
+
+Both paid-stage versions are incremented for the changed context/state/validation contract; weights and corrections remain local. No additional SQL migration or automatic reset is added. See [0069](../docs/0069-current-results-and-recoverable-briefs.md).
+
+## Verification
+
+- Final affected run: **194 passed** in 62.98 seconds, covering the new regressions plus provider calls, failure isolation, uncertain-charge/retry behavior, current/prepared reads and cache bounds. Command: `uv run --offline --frozen pytest -q tests/test_review_followup.py tests/test_failure_isolation.py tests/test_openrouter.py tests/test_workspace_performance.py`. Log: `/tmp/job-radar-followup-final.txt`.
+- The new file adds **56 cases** covering live correction timing, skipped-brief recovery without repeated screening, counters, current-cache selection/owner isolation/application snapshots, in-place fingerprints, international attendance, numeric bounds, concurrent publication, interrupted creation and existing-key refusal.
+- Broader local runs also exercised classifier compatibility, ranking, queue, schema, dashboard and application behavior. Full offline/browser, packaging, schema-inventory, Compose and benchmark checks remain required on the final PR head; they are not represented as fresh passing CI here.
+- Generated schema inventory and diff whitespace checks pass.
+- Prior full backend/browser and disposable Compose evidence for unchanged refactoring inputs is recorded in the [implementation report](prelaunch-refactoring-2026-11-17.md). This follow-up is a focused self-review, not an independent audit or live model-quality benchmark.
+
+Production preflight found the historical 32-migration schema, one account, 232 public postings and no runs/CVs/saved credentials/applications/company notes. Existing production data and key have not been modified. The baseline deliberately refuses that database. The cutover requires the explicit fresh-database/export decision documented in 0068; it must preserve the old database and key privately and never reset on application startup.

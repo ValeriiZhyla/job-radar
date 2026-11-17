@@ -3,7 +3,7 @@ import sqlite3
 import time
 from job_radar.api.client import FreehireClient, CollectionCancelled
 from job_radar.platform.evaluation import BudgetReached, Evaluator, JobAssessmentError, ProviderError, context, screening_key, screening_config, key_builder
-from job_radar.platform.models import Assessment, Settings, score
+from job_radar.platform.models import Assessment, Settings, brief_required, score
 from job_radar.platform.providers import OPENROUTER_MODELS
 from job_radar.platform.queue import plan_queue, queue_metadata
 from job_radar.platform.compensation import BENEFIT_INSTRUCTIONS
@@ -113,21 +113,23 @@ def execute_run(store, vault, run, search_config="config/searches.yaml", client=
                         if not screened:
                             save_evaluation(store, user_id, job, stage_key, result, settings, run_id, config=screening_config(settings))
                         save_evaluation(store, user_id, job, key, result, settings, run_id)
-                    rank = score(result.model_dump(), settings)
-                    confirmed_failure = settings.screening == "jev" and any(f.value == "unmet" and f.confidence >= settings.reject_threshold and f.evidence
-                                            for f in result.findings if any(c.id == f.criterion_id and c.enabled and c.kind == "requirement" for c in settings.active_criteria()))
+                    row = store.db.execute('SELECT overrides_json FROM user_jobs WHERE user_id=? AND job_id=?', (user_id, job['id'])).fetchone()
+                    overrides = json.loads(row[0]) if row else {}
                     if settings.screening == "llm":
                         result = evaluator.text(state)
-                    elif settings.summaries and not confirmed_failure and rank["status"] != "excluded":
+                    elif brief_required(result.model_dump(), settings, overrides):
                         result = evaluator.text(state, result)
-                    elif rank["unmet"] and settings.screening == "jev":
-                        result.summary = "Review required: " + ", ".join(rank["unmet"]) + ". The paid brief was skipped because source evidence indicates an unmet requirement."
-                    result.stage = "complete"
+                    elif settings.summaries:
+                        result.stage = 'brief_skipped'
+                        rank = score(result.model_dump(), settings, overrides)
+                        result.summary = 'Review required: ' + ', '.join(rank['unmet']) + '. The paid brief was skipped because a requirement is unmet.'
+                    else:
+                        result.stage = 'complete'
                     save_evaluation(store, user_id, job, key, result, settings, run_id)
-                    record_result(store, user_id, run_id, job, result, settings, queue=item.queue)
+                    snapshot = record_result(store, user_id, run_id, job, result, settings, queue=item.queue)
                     progress["evaluated"] += 1
                     progress["pending"] -= 1
-                    progress["excluded"] += score(result.model_dump(), settings)["status"] == "excluded"
+                    progress["excluded"] += snapshot['ranking']['status'] == 'excluded'
                     consecutive_job_errors = 0
                 except BudgetReached as exc:
                     record_result(store, user_id, run_id, job, result, settings, pending=True, queue=item.queue)

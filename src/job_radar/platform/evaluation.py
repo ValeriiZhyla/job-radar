@@ -6,15 +6,15 @@ import re
 import httpx
 from pydantic import ValidationError
 
-from job_radar.config import Profile
-from job_radar.filtering.classifier import VERSION, classify
+from job_radar.filtering.attendance import work_mode
 from job_radar.platform.models import Assessment, BenefitFlag, Finding, Settings, fingerprint, neutral_requirement
 from job_radar.platform.compensation import BENEFIT_INSTRUCTIONS, target_with_evidence
 from job_radar.platform.providers import OPENROUTER_MODELS, strict_schema
 from job_radar.platform.provider_protocol import bounded_response, metadata, object_json, schema_metadata, ResponseTooLarge, ResponseEncodingError
 
-EVALUATOR_VERSION = "4.0.0"
-SCREENING_VERSION = "3.0.0"
+EVALUATOR_VERSION = "4.1.0"
+SCREENING_VERSION = "3.1.0"
+RULES_VERSION = "1.0.0"
 MAX_OUTPUT = 6000
 JEV_INPUT_PRICE = .042
 PRODUCT_CAUTION_INSTRUCTIONS = "Does the product or problem explicitly described for this position overlap the candidate's product_anti_interests? Return product_caution yes only for a supported overlap, no for an identified product clearly outside those concerns, otherwise unknown. Company names, reputation or unrelated products alone cannot establish this position's product. Cite direct product evidence. Anti-interests are a human-review signal, never an unmet requirement or a reason to skip the brief, reject or automatically exclude a position. Keep positive product-interest ratings separate."
@@ -67,7 +67,7 @@ def context(job: dict, settings: Settings, *, cv_text='') -> dict:
 
 
 def evaluation_key(job: dict, settings: Settings) -> str:
-    return fingerprint({"version": EVALUATOR_VERSION, "rules": VERSION, "content": job["content_hash"], "settings": settings.evaluation_config()})
+    return fingerprint({"version": EVALUATOR_VERSION, "rules": RULES_VERSION, "content": job["content_hash"], "settings": settings.evaluation_config()})
 
 
 def screening_config(settings: Settings) -> dict:
@@ -75,7 +75,7 @@ def screening_config(settings: Settings) -> dict:
 
 
 def screening_key(job: dict, settings: Settings) -> str:
-    return fingerprint({"stage": "screening", "version": SCREENING_VERSION, "rules": VERSION,
+    return fingerprint({"stage": "screening", "version": SCREENING_VERSION, "rules": RULES_VERSION,
                         "content": job["content_hash"], "settings": screening_config(settings)})
 
 
@@ -83,7 +83,7 @@ def key_builder(settings, *, screening=False):
     """Serialize the identical canonical settings once for a batch of reads."""
     encode = lambda value: json.dumps(value, sort_keys=True, ensure_ascii=False).encode()
     config = screening_config(settings) if screening else settings.evaluation_config()
-    middle = b', "rules": ' + encode(VERSION) + b', "settings": ' + encode(config)
+    middle = b', "rules": ' + encode(RULES_VERSION) + b', "settings": ' + encode(config)
     end = (b', "stage": "screening"' if screening else b'') + b', "version": ' + encode(SCREENING_VERSION if screening else EVALUATOR_VERSION) + b'}'
 
     def key(job):
@@ -92,11 +92,10 @@ def key_builder(settings, *, screening=False):
 
 
 def rule_assessment(job: dict, settings: Settings) -> Assessment:
-    profile = Profile(country=settings.country, target_base_min=settings.salary_min, currency=settings.currency)
-    result = classify(job, profile)
-    evidence = json.dumps(result.evidence, ensure_ascii=False)
+    mode, attendance_evidence = work_mode(job)
+    evidence = attendance_evidence or ('Source work mode: ' + mode if mode else '')
     values = {"location": "unknown", "engineering_role": "unknown",
-              "work_mode": "hybrid" if result.opportunity == "germany_hybrid" else result.opportunity if result.opportunity in {"remote", "onsite"} else None}
+              "work_mode": mode if mode in {'remote', 'hybrid', 'onsite'} else None}
     findings = []
     for c in settings.active_criteria():
         if c.enabled:
@@ -109,15 +108,16 @@ def rule_assessment(job: dict, settings: Settings) -> Assessment:
             findings.append(Finding(criterion_id=c.id, value=value, confidence=.99 if value not in {None, "unknown"} else 0,
                                     evidence=[evidence] if value not in {None, "unknown"} else [], reason="Deterministic screening; inspect source evidence." if value is not None else "Requires AI or a manual assessment."))
     level = job['title']
-    work = {"remote": "The posting has remote-work evidence.", "germany_hybrid": "The posting requires some office attendance.", "onsite": "The posting describes on-site work.", "unknown": "Working arrangements need confirmation."}[result.opportunity]
+    work = {"remote": "The posting has remote-work evidence.", "hybrid": "The posting requires some office attendance.", "onsite": "The posting describes on-site work."}.get(mode, "Working arrangements need confirmation.")
     concerns = []
     if values["location"] != "met":
         concerns.append('Confirm advertised work locations and attendance against your selected destinations.')
-    if result.opportunity in {"germany_hybrid", "onsite"}:
+    if mode in {'hybrid', 'onsite'}:
         concerns.append("Check mandatory office attendance against your location preferences.")
     if job.get("salary_min") is None and job.get("salary_max") is None:
         concerns.append("Compensation is not disclosed.")
-    if "source_description_appears_truncated" in result.reasons:
+    description = ' '.join((job.get('description') or '').split())
+    if len(description) < 1000 and re.search(r'(?:…|\.\.\.)$', description):
         concerns.append("The source description may be incomplete.")
     return Assessment(findings=findings, summary=f"Advertised role: {level}. {work} Open the posting to review responsibilities and employment details.", concerns=concerns)
 
@@ -380,9 +380,11 @@ class Evaluator:
         try:
             answers = raw["answers"]
             for answer in answers.values():
-                for number in ('score', 'confidence'):
-                    if number in answer and type(answer[number]) not in {int, float}:
-                        raise ValueError('Jev scores and confidence must be numeric.')
+                if not isinstance(answer, dict):
+                    raise ValueError('Jev answers must be objects.')
+                for number, maximum in (('score', 2), ('confidence', 1)):
+                    if number in answer and (type(answer[number]) not in {int, float} or not 0 <= answer[number] <= maximum):
+                        raise ValueError('Jev scores and confidence must be within their numeric bounds.')
             findings = []
             for c in self.settings.active_criteria():
                 if not c.enabled:
