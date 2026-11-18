@@ -158,6 +158,9 @@ def test_suggestion_generate_preview_edit_and_apply(platform, payload, monkeypat
             page.once('dialog',lambda dialog:dialog.dismiss())
             page.locator('.sidebar nav a[href="/overview"]').click()
             expect(page).to_have_url(origin+'/preferences/location')
+        # Native destination/exclusion actions replace the same URL. Wait for
+        # that document's stylesheet before measuring enlarged-text layout.
+        page.wait_for_load_state('load')
         for size in ['100%', '200%']:
             page.evaluate('v=>document.documentElement.style.fontSize=v', size)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), ('locations', width, size)
