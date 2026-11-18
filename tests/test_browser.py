@@ -211,7 +211,7 @@ def test_dashboard_responsive_surfaces(platform, payload, width):
             assert not overflow, (width, path, page.evaluate("Array.from(document.querySelectorAll('main *')).filter(e => e.getBoundingClientRect().right > innerWidth + 1).map(e => ({tag:e.tagName, cls:e.className, width:e.getBoundingClientRect().width})).slice(0,20)"))
             open_navigation_group(page, 'settings')
             assert page.get_by_role("button", name="Sign out", exact=True).is_visible()
-            assert page.locator(".window-bar table").count() == 0
+            assert page.locator(".window-bar").count() == 0
             if path == "/runs":
                 assert page.get_by_role("heading", name="AI usage history", exact=True).count() == 1
             if path in ("/jobs/1", "/connections", "/runs"):
