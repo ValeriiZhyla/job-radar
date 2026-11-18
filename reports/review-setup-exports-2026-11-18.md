@@ -13,6 +13,8 @@ Reviewed routes, session/owner admission, navigation/prefetch allowlists, explic
 - The retained combined export scanned every company note once per job. Notes are now grouped by company once; output/ownership semantics are unchanged.
 - Prior export tests used a vacancy shared by both accounts. New adversarial coverage adds another owner's exclusive vacancy, notes and application timeline, attempts to inject owner/job/run IDs and SQL text via query parameters, and a deliberately inconsistent cross-owner cost row. Even administrator export remains limited to the signed-in account.
 
+- Full PR browser CI found six older Inbox scenarios that still assumed default login lands in Inbox. Updated them to verify Overview first and explicitly navigate to Inbox before inspecting job cards. Application behavior and all data paths remain unchanged by this follow-up.
+
 ## Query and safety conclusions
 
 Export SQL uses bound owner predicates, including the usage aggregate before joining run IDs. It selects no frozen settings, credentials, CV ciphertext/original files or delivery payloads. Company/position notes are independently owner-filtered; complete application events are loaded with owner and job. Job membership uses owner-bound discoveries/private activity/current results rather than the global source corpus. Download routes are native no-store JSON attachments and excluded from HTML navigation/prefetch; current sessions remain required. SQL plan inspection confirms owner indexes on notes/position state, runs and usage. Complete downloads intentionally have no UI pagination truncation.
