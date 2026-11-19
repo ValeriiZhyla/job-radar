@@ -275,7 +275,8 @@ def test_explicit_manual_save_and_preset_application_initialize_only_the_owner(p
             '0_name': 'Backend engineering', '0_query': 'backend OR software'})
         assert saved.status_code == 200
         assert 'data-setup-part="search-plan" data-complete="true"' in client.get('/overview').text
-        assert 'Run pipeline' in client.get('/overview').text
+        assert 'Choose manual or automatic' in client.get('/overview').text
+        assert not client.get('/overview').context['configuration']['ready']
         assert '>Active</span>' in summary(client.get('/searches').text)
     with Store(db) as store, store.transaction():
         assert store.search_initialized(alice) and not store.search_initialized(bob)
