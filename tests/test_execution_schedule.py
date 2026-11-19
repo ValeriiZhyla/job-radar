@@ -232,3 +232,66 @@ def test_first_run_worker_waits_for_setup_and_does_not_replay_a_failed_run(platf
     with Store(db) as store:
         assert not scheduling.get(store,alice)['first_run_pending']
         assert not store.db.execute('SELECT 1 FROM usage_ledger').fetchone()
+
+
+@pytest.mark.parametrize('choose_before_manual',[True,False])
+def test_manual_pipeline_consumes_first_run_intent_without_an_immediate_duplicate(platform,choose_before_manual):
+    db,key,alice,_=platform
+    stamp=time.time()
+    with Store(db) as store:
+        ready(store,alice)
+        if choose_before_manual:
+            scheduling.save(store,alice,True,2,unit='hours',start_when_ready=True)
+        manual=store.enqueue(alice,'pipeline')
+        if not choose_before_manual:
+            scheduling.save(store,alice,True,2,unit='hours',start_when_ready=True)
+        schedule=scheduling.get(store,alice)
+        assert not schedule['first_run_pending']
+        assert schedule['last_run_id'] is None  # Disabling must not cancel this manual run.
+        assert stamp+7190 < schedule['next_run_at'] < time.time()+7210
+        with store.transaction():store.db.execute("UPDATE app_runs SET status='complete' WHERE id=?",(manual,))
+        assert not scheduling.tick(store,stamp+60)
+        assert store.db.execute('SELECT count(*) FROM app_runs').fetchone()[0]==1
+        assert scheduling.tick(store,schedule['next_run_at'])
+
+
+def test_manual_start_intent_rolls_back_with_its_run(platform):
+    db,key,alice,_=platform
+    with Store(db) as store:
+        ready(store,alice)
+        scheduling.save(store,alice,True,1,start_when_ready=True)
+        before=scheduling.get(store,alice)
+        with pytest.raises(RuntimeError):
+            with store.transaction():
+                store.enqueue(alice,'pipeline')
+                raise RuntimeError('Abort outer operation')
+        assert scheduling.get(store,alice)==before
+        assert not store.db.execute('SELECT 1 FROM app_runs').fetchone()
+
+
+@pytest.mark.parametrize('fail_reply',[False,True])
+def test_private_bot_pipeline_also_satisfies_initial_startup(platform,fail_reply):
+    from job_radar.platform import bot
+    from test_bot import enable,sync,update,KEY,CLOCK,ORIGIN
+    db,key,alice,_=platform
+    with Store(db) as store:
+        ready(store,alice)
+        vault=Vault(key)
+        enable(store,vault,alice)
+        sync(store,vault)
+        scheduling.save(store,alice,True,1,start_when_ready=True)
+        before=scheduling.get(store,alice)
+        if fail_reply:
+            with store.transaction():
+                store.db.execute("CREATE TRIGGER fail_reply BEFORE INSERT ON telegram_command_updates BEGIN SELECT RAISE(ABORT,'synthetic failure'); END")
+            with pytest.raises(sqlite3.IntegrityError):bot.accept_update(store,vault,KEY,update(),ORIGIN,CLOCK)
+            assert scheduling.get(store,alice)==before
+            assert not store.db.execute('SELECT 1 FROM app_runs').fetchone()
+            return
+        bot.accept_update(store,vault,KEY,update(),ORIGIN,CLOCK)
+        schedule=scheduling.get(store,alice)
+        assert not schedule['first_run_pending']
+        assert schedule['next_run_at']>time.time()+86390
+        assert schedule['last_run_id'] is None
+        assert store.db.execute('SELECT count(*) FROM app_runs').fetchone()[0]==1
+        assert not store.db.execute('SELECT 1 FROM usage_ledger').fetchone()

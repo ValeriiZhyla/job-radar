@@ -57,6 +57,9 @@ def save(store, user_id, enabled, days, clock=None, *, unit='days', start_when_r
         changed = bool(enabled) != bool(previous['enabled']) or seconds != interval_seconds(
             previous['interval_value'], previous['interval_unit'])
         first = bool(enabled and (previous['first_run_pending'] or start_when_ready and not previous['enabled']))
+        if first and store.db.execute("SELECT 1 FROM app_runs WHERE user_id=? AND mode='pipeline' AND status IN ('queued','running','cancel_requested')", (user_id,)).fetchone():
+            # A pipeline already requested by the owner satisfies initial startup.
+            first, changed = False, True
         if not enabled:
             due = None
         elif not changed and previous['next_run_at'] is not None:
@@ -77,6 +80,17 @@ def save(store, user_id, enabled, days, clock=None, *, unit='days', start_when_r
         if not enabled and previous['last_run_id']:
             store.db.execute("UPDATE app_runs SET status='cancelled',ended_at=? WHERE id=? AND user_id=? AND status='queued'",
                              (now(),previous['last_run_id'],user_id))
+
+
+def record_manual_pipeline(store, user_id):
+    """Caller just inserted a manual pipeline in its write transaction; do not replay startup."""
+    schedule = get(store, user_id)
+    if not schedule['enabled'] or not schedule['first_run_pending']:
+        return
+    due = None if schedule['admin_paused'] else time.time() + interval_seconds(
+        schedule['interval_value'], schedule['interval_unit'])
+    store.db.execute('''UPDATE pipeline_schedules SET first_run_pending=0,next_run_at=?,
+        retry_after=0,blocked_reason=NULL,updated_at=? WHERE user_id=?''', (due,now(),user_id))
 
 
 def tick(store,clock=None):
