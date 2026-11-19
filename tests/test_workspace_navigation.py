@@ -318,12 +318,11 @@ def test_edits_before_modules_load_remain_unsaved_drafts(browser_factory, platfo
         pending=[];dialogs=[]
         def hold_module(route):
             pending.append(route)
-            page.evaluate('window.__moduleRequestHeld = true')
         page.route('**/workspace-document.js',hold_module)
-        page.goto(origin+'/preferences/experience',wait_until='commit')
+        with page.expect_request('**/workspace-document.js'):
+            page.goto(origin+'/preferences/experience',wait_until='commit')
         field=page.get_by_label('Additional experience',exact=True)
         field.fill('Private draft entered before enhancement loaded')
-        page.wait_for_function('window.__moduleRequestHeld === true')
         assert pending
         assert page.evaluate('!document.documentElement.classList.contains("enhanced")')
         pending.pop().continue_()
