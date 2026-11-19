@@ -209,9 +209,8 @@ def install(app, forms,db_path,vault,render,auth,recent_auth,read_page):
             review_count=sum(processing_result(j)=='review' for j in waiting)
             active=[a for a in applications.records(store,user['id']) if not a['outcome']]
             followups=applications.followups_due(active,application_day)
-            stages=[{'id':ident, 'label':label, 'count':sum(a['stage']==ident for a in active), 'description':description}
-                    for (ident,label),description in zip(applications.STAGES.items(),
-                        ('Application sent','Initial conversations','Interview rounds','Offer received'),strict=True)]
+            stages=[{'id':ident, 'label':label, 'count':sum(a['stage']==ident for a in active)}
+                    for ident,label in applications.STAGES.items()]
             runs=[dict(r) for r in store.db.execute('SELECT id,mode,status,created_at,progress_json,error FROM app_runs WHERE user_id=? ORDER BY created_at DESC,id DESC LIMIT 5',(user['id'],))]
             from job_radar.platform.run_alerts import message as failure_message
             latest = store.db.execute("SELECT id,progress_json FROM app_runs WHERE user_id=? AND mode IN ('pipeline','evaluate','collect') AND status IN ('complete','partial','failed') ORDER BY ended_at DESC,created_at DESC,id DESC LIMIT 1",(user['id'],)).fetchone()

@@ -39,7 +39,7 @@
     <div class="overview-section-heading"><h2 id="overview-tracking-heading">Tracking</h2><a class="small muted" href="/tracking?view=open">{{ active_count }} open application{{ '' if active_count==1 else 's' }} →</a></div>
     <p class="small muted overview-description">Current stages. Closed applications excluded.</p>
     <div class="overview-stages">
-      {% for stage in application_stages_summary %}<a class="overview-stage" href="/tracking?view=open&amp;stage={{ stage.id }}"><strong class="overview-count {{ 'is-empty' if not stage.count else '' }}">{{ stage.count }}</strong><span>{{ stage.label }}</span><small>{{ stage.description }}</small></a>{% endfor %}
+      {% for stage in application_stages_summary %}<a class="overview-stage" href="/tracking?view=open&amp;stage={{ stage.id }}"><strong class="overview-count {{ 'is-empty' if not stage.count else '' }}">{{ stage.count }}</strong><span>{{ stage.label }}</span></a>{% endfor %}
     </div>
     {% if active_count %}<a class="overview-count-link overview-followups" href="/tracking?view=followups"><span class="overview-count-label"><span>Follow-ups due</span><small>{% if followup_count %}{% if overdue_count %}<span class="signal-text tone-review">{{ overdue_count }} overdue</span>{% endif %}{{ ' · ' if overdue_count and due_today_count else '' }}{% if due_today_count %}{{ due_today_count }} today{% endif %}{% else %}No follow-ups due.{% endif %}</small></span><strong class="overview-count {{ 'is-empty' if not followup_count else '' }}">{{ followup_count }}</strong>{{ icon('arrow') }}</a>
     {% else %}<p class="small muted">No open applications.</p>{% endif %}

@@ -474,7 +474,7 @@ summary { min-height: var(--control-size); padding-block: .75rem; font: var(--co
 .overview-count-link:hover, .overview-stage:hover { background: var(--hover); }
 .overview-count-label { flex: 1; min-width: 0; }
 .overview-count-label > span, .overview-count-label > small { display: block; }
-.overview-count-label > small, .overview-stage > small { color: var(--secondary); }
+.overview-count-label > small { color: var(--secondary); }
 .overview-count { color: var(--signal-color, var(--ink)); font-size: 1.625rem; font-weight: 400; font-variant-numeric: tabular-nums; }
 .overview-count.is-empty { color: var(--muted); }
 .overview-count-link > .icon { color: var(--muted); }
