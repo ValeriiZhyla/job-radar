@@ -78,7 +78,9 @@ def compact_prior(assessment, settings, passages):
 
 def criterion_evidence_keys(criteria):
     names = {c.id for c in criteria}
-    return {c.id: ('__' if c.id + '__evidence' in names else '') + c.id + '__evidence' for c in criteria}
+    # Separate from both user IDs and the __benefit_/__product_ namespaces.
+    return {c.id: '__criterion_evidence_' + c.id if c.id + '__evidence' in names else c.id + '__evidence'
+            for c in criteria}
 
 
 def posting_incomplete(text):

@@ -86,19 +86,22 @@ def test_stage_handoff_uses_exact_current_references_without_mutating_history(ro
     assert passages['p1'] not in json.dumps(compact)
 
 
-def test_custom_criterion_names_cannot_overwrite_jev_evidence_questions(row):
-    settings = Settings(criteria=[Criterion(id=cid, name=cid, kind='requirement', instructions='Check explicit advertised scope.') for cid in ['scope', 'scope__evidence']])
+@pytest.mark.parametrize('base', ['scope', 'benefit_bonus', 'product_caution'])
+def test_custom_criterion_names_cannot_overwrite_jev_evidence_questions(row, base):
+    settings = Settings(product_anti_interests='Advertising', criteria=[Criterion(id=cid, name=cid, kind='requirement', instructions='Check explicit advertised scope.') for cid in [base, base+'__evidence']])
     captured = {}
     def request(stage, payload):
         captured.update(payload)
-        return {'answers': {name: {'choice': 'p1' if name.endswith('__evidence') and name != 'scope__evidence' else 'met', 'confidence': .9}
-                            for name in payload['questions']}}
+        return {'answers': {name: {'choice': 'p1' if 'p1' in q['criteria'] else 'met' if 'met' in q['criteria'] else 'unknown', 'confidence': .9}
+                            for name, q in payload['questions'].items()}}
     evaluator = Evaluator(None, None, 'owner', 'offline', settings)
     evaluator.request = request
     try: result = evaluator.jev(context(row, settings))
     finally: evaluator.close()
-    assert captured['questions']['scope__evidence']['criteria'].keys() == {'met', 'unmet', 'unknown'}
-    assert '__scope__evidence' in captured['questions']
+    assert captured['questions'][base+'__evidence']['criteria'].keys() == {'met', 'unmet', 'unknown'}
+    assert '__criterion_evidence_'+base in captured['questions']
+    assert captured['questions']['__benefit_bonus__evidence']['criteria'].keys() == {'p1', 'none'}
+    assert captured['questions']['__product_caution__evidence']['criteria'].keys() == {'p1', 'none'}
     assert all(f.value == 'met' and f.evidence[0].startswith('[p1]') for f in result.findings)
 
 
