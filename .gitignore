@@ -13,4 +13,4 @@ data/*
 reports/*.log
 dist/
 .development/
-.test-results/
+test-results/

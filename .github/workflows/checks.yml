@@ -22,7 +22,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen
-      - run: uv run --frozen pytest -q -n 2 --dist worksteal -m 'not browser' --durations=20 --junitxml=.test-results/offline.xml
+      - run: uv run --frozen pytest -q -n 2 --dist worksteal -m 'not browser' --durations=20 --junitxml=test-results/offline.xml
       - name: Check browser shard coverage and image compatibility
         run: uv run --frozen python scripts/check_browser_ci.py
       - run: uv run --frozen python scripts/schema_inventory.py --check
@@ -34,9 +34,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: offline-results
-          path: .test-results/
+          name: offline-results-${{ github.run_attempt }}
+          path: test-results/
           retention-days: 7
+          if-no-files-found: error
   browser-workflows:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -50,7 +51,7 @@ jobs:
       options: --init --ipc=host
     env:
       RUN_BROWSER: '1'
-      BROWSER_ARTIFACTS_DIR: .test-results/screenshots
+      BROWSER_ARTIFACTS_DIR: test-results/screenshots
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -65,13 +66,14 @@ jobs:
           uv run --frozen pytest -q -m 'browser and not benchmark'
           --splits 4 --group ${{ matrix.shard }} --splitting-algorithm least_duration
           --durations-path .github/browser-durations.json --durations=20
-          --junitxml=.test-results/browser-${{ matrix.shard }}.xml
+          --junitxml=test-results/browser-${{ matrix.shard }}.xml
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: browser-results-${{ matrix.shard }}
-          path: .test-results/
+          name: browser-results-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: test-results/
           retention-days: 7
+          if-no-files-found: error
   browsers:
     # Preserve the required check name; missing/failed/cancelled shards fail closed.
     runs-on: ubuntu-24.04
@@ -100,10 +102,11 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv sync --frozen
       - name: Isolated browser timing check
-        run: uv run --frozen pytest -q -m benchmark --durations=20 --junitxml=.test-results/benchmark.xml
+        run: uv run --frozen pytest -q -m benchmark --durations=20 --junitxml=test-results/benchmark.xml
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: benchmark-results
-          path: .test-results/
+          name: benchmark-results-${{ github.run_attempt }}
+          path: test-results/
           retention-days: 7
+          if-no-files-found: error
