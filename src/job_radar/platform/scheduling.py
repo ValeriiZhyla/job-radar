@@ -61,12 +61,11 @@ def accelerates(previous, enabled, value, unit):
         interval_seconds(value, unit) < interval_seconds(previous['interval_value'], previous['interval_unit']))
 
 
-def save(store, user_id, enabled, days, clock=None, *, unit='days', start_when_ready=False, jitter=None):
+def save(store, user_id, enabled, days, clock=None, *, unit='days', start_when_ready=False, jitter=False):
     """Explicit owner choice. Equivalent intervals preserve cadence; legacy callers wait."""
     stamp = time.time() if clock is None else clock
-    use_jitter = (clock is None) if jitter is None else bool(jitter)
     seconds = interval_seconds(days, unit)
-    stagger = jitter_seconds(user_id, seconds) if use_jitter else 0
+    stagger = jitter_seconds(user_id, seconds) if jitter else 0
     with store.transaction():
         previous = get(store, user_id)
         changed = bool(enabled) != bool(previous['enabled']) or seconds != interval_seconds(
