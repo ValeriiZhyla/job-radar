@@ -148,6 +148,7 @@
 - [Functionality plan](functionality-plan.md): original scope and implementation status, including later extensions.
 - [Usage](usage.md): installation, CLI commands, configuration and public API behavior.
 - [Operations](operations.md): persistence, migrations, backups, tests, packaging and GitHub setup.
+- [System health & alert setup](observability-setup.md): `.env` admin alert email, optional daily digest, VPS watchdog installation and `job-radar-diagnose`.
 - [Project guide for agents](../AGENTS.md): slim root workflow, cross-cutting invariants and routing to modular `docs/agents/` subsystem guides.
 
 ## Design decisions
