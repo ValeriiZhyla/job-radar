@@ -85,6 +85,9 @@ def complete(store, token, encoded_password, *, timezone=None):
         store.db.execute('DELETE FROM session_devices WHERE user_id=?',(uid,))
         store.db.execute('UPDATE email_verifications SET used_at=? WHERE id=?',(now(),row['id']))
         cancel(store,uid)
+        if not auto_approve:
+            from job_radar.platform import admin_notifications
+            admin_notifications.enqueue_pending_approval(store, uid)
         return uid
 
 

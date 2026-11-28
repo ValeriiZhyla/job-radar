@@ -1,7 +1,8 @@
 import json
+import httpx
 from fastapi.testclient import TestClient
 
-from job_radar.platform import accounts, email_verification as verification, sessions
+from job_radar.platform import accounts, account_deletion, admin_notifications, email_verification as verification, sessions
 from job_radar.platform.security import Vault, password_hash
 from job_radar.platform.store import Store
 from job_radar.web.app import create_app
@@ -129,3 +130,87 @@ def test_approve_all_pending_approves_only_verified_waitlist(platform):
         assert statuses['disabled@example.test'] == (0, 'disabled')
         queued = {r[0] for r in store.db.execute("SELECT recipient FROM approval_emails WHERE status='queued'")}
         assert {'wait1@example.test', 'wait2@example.test'} <= queued
+
+
+def test_admin_telegram_pending_approval_notifications_opt_in_default_and_lifecycle(platform, monkeypatch):
+    db, key, alice, bob = platform
+    vault = Vault(key)
+    monkeypatch.setenv('JOB_RADAR_PUBLIC_ORIGIN', 'https://jobs.example.test')
+
+    # Connect Telegram for admin alice (default: admin_pending_approval_telegram=True).
+    with Store(db) as store:
+        settings = store.settings(alice)
+        assert settings.admin_pending_approval_telegram is True
+        settings.telegram_chat = '999888'
+        store.save_settings(alice, settings)
+        store.save_secret(alice, 'telegram', '123456:TEST-ADMIN-BOT-TOKEN', vault)
+
+        # Unverified signup must NOT queue an admin notification.
+        verification.request(store, vault, 'pending1@example.test')
+        assert store.db.execute('SELECT count(*) FROM admin_pending_notifications').fetchone()[0] == 0
+
+        # Completing email verification queues one alert for alice.
+        tok = latest_verification_token(db, key, 'pending1@example.test')
+        uid1 = verification.complete(store, tok, password_hash(PASSWORD))
+        assert store.db.execute("SELECT count(*) FROM admin_pending_notifications WHERE user_id=? AND applicant_id=? AND status='queued'", (alice, uid1)).fetchone()[0] == 1
+
+        # Authoritative Google signup entering pending also queues an alert.
+        uid2, active2 = accounts.google_signin(store, {'email': 'pending2@example.test', 'sub': 'sub-pending-2', 'authoritative': True})
+        assert active2 is False
+        assert store.db.execute("SELECT count(*) FROM admin_pending_notifications WHERE user_id=? AND applicant_id=? AND status='queued'", (alice, uid2)).fetchone()[0] == 1
+
+    # Deliver first queued notification through mock Telegram transport.
+    sent_payloads = []
+    def transport(request):
+        assert request.url == httpx.URL('https://api.telegram.org/bot123456:TEST-ADMIN-BOT-TOKEN/sendMessage')
+        sent_payloads.append(json.loads(request.content.decode()))
+        return httpx.Response(200, json={'ok': True, 'result': {'message_id': 77}})
+
+    with Store(db) as store, httpx.Client(transport=httpx.MockTransport(transport)) as http:
+        assert admin_notifications.process_one(store, vault, client=http) is True
+        assert len(sent_payloads) == 1
+        body = sent_payloads[0]
+        assert body['chat_id'] == '999888'
+        assert 'pending1@example.test' in body['text'] and 'Password' in body['text']
+        assert body['reply_markup']['inline_keyboard'][0][0]['url'] == 'https://jobs.example.test/admin?view=pending'
+        assert store.db.execute('SELECT status FROM admin_pending_notifications WHERE applicant_id=?', (uid1,)).fetchone()[0] == 'sent'
+
+        # If second applicant is approved before worker sends, worker cancels silently without sending.
+        with store.transaction():
+            store.db.execute("UPDATE users SET active=1, approval_status='approved' WHERE id=?", (uid2,))
+        assert admin_notifications.process_one(store, vault, client=http) is True
+        assert len(sent_payloads) == 1
+        assert store.db.execute('SELECT status FROM admin_pending_notifications WHERE applicant_id=?', (uid2,)).fetchone()[0] == 'cancelled'
+
+    # Non-admin cannot toggle admin notification preference; admin can opt out via /admin/notifications.
+    with TestClient(create_app(db, key)) as client:
+        bob_csrf = sign_in(client, 'bob@example.test')
+        assert client.post('/admin/notifications', data={'csrf': bob_csrf}).status_code == 403
+
+    with TestClient(create_app(db, key)) as client:
+        csrf = sign_in(client)
+        assert 'Notify me on Telegram when a verified registration awaits approval' in client.get('/admin').text
+        # Queue another pending signup, then opt out — queued alert gets cancelled and future ones aren't queued.
+        with Store(db) as store:
+            uid3, _ = accounts.google_signin(store, {'email': 'pending3@example.test', 'sub': 'sub-pending-3', 'authoritative': True})
+            assert store.db.execute("SELECT status FROM admin_pending_notifications WHERE applicant_id=?", (uid3,)).fetchone()[0] == 'queued'
+        res = client.post('/admin/notifications', data={'csrf': csrf}, follow_redirects=False)
+        assert res.status_code == 303 and res.headers['location'] == '/admin?view=pending&saved=1'
+
+    with Store(db) as store:
+        assert store.settings(alice).admin_pending_approval_telegram is False
+        assert store.db.execute('SELECT status FROM admin_pending_notifications WHERE applicant_id=?', (uid3,)).fetchone()[0] == 'cancelled'
+        uid4, _ = accounts.google_signin(store, {'email': 'pending4@example.test', 'sub': 'sub-pending-4', 'authoritative': True})
+        assert store.db.execute('SELECT count(*) FROM admin_pending_notifications WHERE applicant_id=?', (uid4,)).fetchone()[0] == 0
+
+        # Restart recovery marks in-flight sends uncertain; applicant purge cleans up rows cleanly.
+        with store.transaction():
+            store.db.execute("UPDATE admin_pending_notifications SET status='sending' WHERE applicant_id=?", (uid1,))
+        admin_notifications.recover(store)
+        assert store.db.execute('SELECT status FROM admin_pending_notifications WHERE applicant_id=?', (uid1,)).fetchone()[0] == 'uncertain'
+
+        # Deleting an applicant (once approved/active) purges their admin_pending_notifications row cleanly.
+        account_deletion.request(store, uid2)
+        assert account_deletion.purge_one(store) is True
+        assert store.db.execute('SELECT count(*) FROM admin_pending_notifications WHERE applicant_id=?', (uid2,)).fetchone()[0] == 0
+

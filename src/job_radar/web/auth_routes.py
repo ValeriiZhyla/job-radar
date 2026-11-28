@@ -304,7 +304,21 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
                 item=store.db.execute('SELECT status,error_code,expires_at,attempts FROM email_verifications WHERE user_id=? ORDER BY requested_at DESC LIMIT 1',(account['id'],)).fetchone()
                 account['verification']=dict(item) if item else None
             policy=accounts.registration_policy(store)
-        return render(request,'admin.html',users=users,counts=counts,mail_status=mail_status,selected=selected,q=query,page=page,pages=pages,policy=policy)
+            admin_settings=store.settings(request.state.user['id'])
+            admin_telegram_ready=bool('telegram' in store.secret_status(request.state.user['id']) and (admin_settings.telegram_chat or admin_settings.telegram_command_user))
+        return render(request,'admin.html',users=users,counts=counts,mail_status=mail_status,selected=selected,q=query,page=page,pages=pages,policy=policy,admin_notify_telegram=admin_settings.admin_pending_approval_telegram,admin_telegram_ready=admin_telegram_ready)
+
+    @app.post('/admin/notifications')
+    def update_admin_notifications(request:Request, data=Depends(forms.authenticated)):
+        actor=auth(request,True)
+        enabled=data.get('admin_pending_approval_telegram')=='on'
+        with Store(db_path) as store,store.transaction():
+            settings=store.settings(actor['id'])
+            settings.admin_pending_approval_telegram=enabled
+            store.save_settings(actor['id'],settings)
+            if not enabled:
+                store.db.execute("UPDATE admin_pending_notifications SET status='cancelled',updated_at=? WHERE user_id=? AND status='queued'",(now(),actor['id']))
+        return RedirectResponse('/admin?view=pending&saved=1',303)
 
     @app.post('/admin/registration-policy')
     def update_registration_policy(request:Request, data=Depends(forms.authenticated_password)):

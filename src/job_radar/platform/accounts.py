@@ -174,8 +174,11 @@ def google_signin(store,identity,invite_hash=None,timezone=None):
                 uid=create(store,email,approved=auto_approve,admin=bool(invite and invite['admin']),verified=bool(invite) or identity['authoritative'],timezone=timezone)
             store.db.execute('INSERT INTO google_identities VALUES (?,?,?,?)',(subject,uid,email,now()))
             if invite:consume(store,invite)
-            owner=store.db.execute('SELECT active,approval_status FROM users WHERE id=?',(uid,)).fetchone()
+            owner=store.db.execute('SELECT active,approval_status,email_verified_at FROM users WHERE id=?',(uid,)).fetchone()
             active=bool(owner['active'] and owner['approval_status']=='approved')
+            if not active and owner['approval_status']=='pending' and owner['email_verified_at']:
+                from job_radar.platform import admin_notifications
+                admin_notifications.enqueue_pending_approval(store, uid)
         if identity['authoritative'] or invite:
             from job_radar.platform.email_verification import cancel
             cancel(store,uid)
