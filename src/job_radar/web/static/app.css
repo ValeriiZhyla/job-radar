@@ -287,7 +287,8 @@ tr:last-child td { border-bottom: 0; }
 .fact-remove:hover { color: var(--ink); }
 .fact-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
 .fact-counter.tone-negative { color: var(--signal-color); }
-.overview-run-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.overview-run-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--control-gap); }
+.overview-run-status { color: var(--signal-color, var(--ink)); }
 .run-table td { vertical-align: top; }
 .run-task-link { color: var(--ink); text-decoration: none; }
 .run-task-link:hover { text-decoration: underline; }
