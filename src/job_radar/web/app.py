@@ -271,7 +271,14 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         request.state.reauth_prompt=(status==428)
         path=request.url.path
         if request.method=='POST' and request.state.user:
-            if path.startswith('/connections'):
+            draft=getattr(request.state,'safe_form',{})
+            if path in {'/schedule','/connections/schedule'}:
+                response=await schedule_page(request)
+            elif path=='/budget' or (path=='/connections/ai' and any(k in draft for k in ('run_budget','monthly_budget')) and not any(k in draft for k in ('screening','openrouter_model','openrouter_jev_model','summaries','reject_threshold'))):
+                response=await budget_page(request)
+            elif path.startswith('/evaluation') or path in {'/connections/ai','/connections/queue'}:
+                response=await evaluation_page(request)
+            elif path.startswith('/connections'):
                 response=await connections(request)
             elif path in PREFERENCE_PATHS:
                 response=await preferences(request)
@@ -396,7 +403,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     from job_radar.web.preference_routes import install as install_preference_routes
     preferences, setup_page, criteria_page = install_preference_routes(app, auth, db_path, form, forms, public_origin, read_page, render, templates, vault)
     from job_radar.web.connection_routes import install as install_connection_routes
-    connections = install_connection_routes(app, auth, db_path, forms, read_page, recent_auth, render, vault)
+    connections, schedule_page, evaluation_page, budget_page = install_connection_routes(app, auth, db_path, forms, read_page, recent_auth, render, vault)
     from job_radar.web.run_routes import install as install_run_routes
     install_run_routes(app, auth, db_path, forms, read_page, render)
     from job_radar.web.account_routes import install as install_account_routes

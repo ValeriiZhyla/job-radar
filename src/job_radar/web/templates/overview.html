@@ -54,7 +54,7 @@
 <section class="panel" aria-labelledby="pipeline-heading" data-pipeline-summary data-live="overview-pipeline" {{ 'data-refresh=true' if active_run else '' }}>
   <h2 id="pipeline-heading">Pipeline</h2>
   {% set pipeline_state = 'automatic' %}{% set pipeline_label = schedule.interval_label %}
-  {% set pipeline_action = 'Manage schedule' %}{% set pipeline_url = '/connections?section=schedule' %}
+  {% set pipeline_action = 'Manage schedule' %}{% set pipeline_url = '/schedule' %}
   {% if not configuration.ready %}
     {% set pipeline_state = 'setup' %}{% set pipeline_label = 'Setup incomplete' %}
     {% set pipeline_action = 'Finish setup' %}{% set pipeline_url = '#overview-configuration-heading' %}
@@ -94,6 +94,6 @@
   <div class="section-bar"><h2 id="budget-heading">Budget</h2>{% if settings.monthly_budget > 0 %}{% set budget_pct = ((spending / settings.monthly_budget) * 100)|round|int %}<span class="tag {{ 'tone-negative' if budget_pct >= 90 else 'tone-review' if budget_pct >= 75 else 'tone-positive' }}" data-budget-percent>{{ budget_pct }}%</span>{% endif %}</div>
   <p class="budget-headline">This month <strong>${{ '%.3f'|format(spending) }}</strong> / ${{ '%.2f'|format(settings.monthly_budget) }}</p>
   <p class="small muted budget-detail">${{ '%.4f'|format(costs.charged) }} reported this month · ${{ '%.4f'|format(costs.held) }} held / uncertain · ${{ '%.2f'|format(settings.run_budget) }} per-run limit</p>
-  <div class="overview-card-actions"><a class="text-button" href="/connections?section=ai">AI &amp; spending →</a><a class="text-button" href="/runs?view=usage">Usage history →</a></div>
+  <div class="overview-card-actions"><a class="text-button" href="/budget">Budget →</a><a class="text-button" href="/runs?view=usage">Usage history →</a></div>
 </section></div>
 {% endblock %}
