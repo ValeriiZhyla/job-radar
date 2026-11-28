@@ -6,9 +6,10 @@ Find engineering opportunities, understand the fit and keep a personal shortlist
 
 ## Get started
 
-With Docker Compose, run from the project directory:
+Follow the brief [installation & configuration guide](docs/installation.md) (uses [`.env.example`](.env.example)), or start locally with Docker Compose:
 
 ```bash
+cp .env.example .env
 mkdir -p data
 docker compose up --build -d
 docker compose exec web job-radar create-user you@example.com --admin
@@ -20,13 +21,13 @@ Choose editable search presets or let AI suggest queries from your profile. Prev
 
 Enable [Telegram commands](docs/telegram-commands.md) to run pipelines and check recent results from your bot.
 
-Choose email, Telegram, both or neither in **Connections & budget → Notifications**. Results remain in the dashboard.
+Choose email, Telegram, both or neither in **Connectors → Notifications**. Results remain in the dashboard.
 
 Track [applications](docs/applications.md) through screening, interviews and offers, record rejection or ghosting, and see your funnel.
 
 Use [company notes](docs/company-library.md) to keep private plain-text notes across vacancies for the same employer, alongside per-position notes. Job Radar does not research companies on the web.
 
-See [dashboard setup](docs/dashboard.md), [CLI usage](docs/usage.md), [operations](docs/operations.md) or [system health & alert setup](docs/observability-setup.md). Machine guidance: [AGENTS.md](AGENTS.md).
+See [installation & configuration](docs/installation.md), [dashboard setup](docs/dashboard.md), [CLI usage](docs/usage.md), [operations](docs/operations.md) or [system health & alert setup](docs/observability-setup.md). Machine guidance: [AGENTS.md](AGENTS.md).
 
 For a separate test account and OpenRouter/Telegram credentials from `.env`, see [development credentials](docs/development-credentials.md).
 
