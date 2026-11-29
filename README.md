@@ -4,6 +4,38 @@ Open the [dashboard](https://jobs.valeriizhyla.com). Sign up and wait for admin 
 
 Find engineering opportunities, understand the fit and keep a personal shortlist. Job Radar combines freehire collection, configurable AI evaluation through OpenRouter and optional email/Telegram digests in a dashboard with separate user accounts.
 
+## How it works
+
+```mermaid
+flowchart TD
+    subgraph setup ["1. Your profile (private)"]
+        CV["CV + Preferences<br/>Target role, locations & criteria"]
+        Search["Search queries<br/>Presets, AI-suggested or manual"]
+        CV --> Search
+    end
+
+    subgraph pipeline ["2. Budgeted pipeline (BYOK · USD caps)"]
+        Collect["Collect postings<br/>freehire API · recency queue"]
+        Screen["Preliminary AI Screening<br/>Jev · cached"]
+        Verify["AI Verification & Summarization<br/>Luna · cited evidence & fit brief"]
+        Rank["Local Ranking & Triage<br/>Deterministic weights & salary math"]
+        Collect --> Screen --> Verify --> Rank
+    end
+
+    subgraph act ["3. Your workspace"]
+        Inbox["Triaged Inbox<br/>AI match · Needs review · Mismatch"]
+        Track["Plan and Track Applications"]
+        Notify["Match Notifications<br/>Email · Telegram bot"]
+        Inbox --> Track
+        Inbox -.-> Notify
+    end
+
+    Search --> Collect
+    CV -.-> Screen
+    CV -.-> Verify
+    Rank --> Inbox
+```
+
 ## Get started
 
 Follow the brief [installation & configuration guide](docs/installation.md) (uses [`.env.example`](.env.example)), or start locally with Docker Compose:
