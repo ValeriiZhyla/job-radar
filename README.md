@@ -15,12 +15,12 @@ flowchart TD
         CV --> Search
     end
 
-    subgraph pipeline ["2. Budgeted pipeline (BYOK · USD caps)"]
+    subgraph pipeline ["2. AI Pipeline (BYOK)"]
         direction TB
-        Collect["Collect postings<br/>freehire API · recency queue"]
-        Screen["Preliminary AI Screening<br/>Jev · CV & criteria · cached"]
+        Collect["Collect postings<br/>freehire API"]
+        Screen["Preliminary AI Screening<br/>Jev · CV & criteria"]
         Verify["AI Verification & Summarization<br/>Luna · cited evidence & fit brief"]
-        Rank["Local Ranking & Triage<br/>Deterministic weights & salary math"]
+        Rank["Local Ranking & Triage"]
         Collect --> Screen --> Verify --> Rank
     end
 
