@@ -47,13 +47,23 @@ docker compose exec web job-radar create-user you@example.com --admin
 
 Open `http://localhost:8805`, sign in, and add your own OpenRouter API key (and optional Telegram bot) under **Connectors**—personal keys are encrypted per account and never go in `.env`.
 
-- **Configuration & `.env` reference**: [Installation & configuration](docs/installation.md) (including `JOB_RADAR_REQUIRE_ADMIN_APPROVAL`, optional Google sign-in, SMTP, and health alerts)
-- **Public HTTPS, backups & production releases**: [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
+## Documentation
 
-## Features & guides
+### For humans
+- [Installation & configuration](docs/installation.md) — Docker Compose, `.env` reference, Google OAuth, and SMTP
+- [User guide](docs/user-guide.md) — Profile/CV, searches, AI evaluation, inbox, tracking, notes, and scheduling
+- [Notifications & Telegram](docs/notifications.md) — Email digests, Telegram linking, and private bot commands
+- [Operations & administration](docs/operations.md) — Approval policy, backups, health alerts, and `job-radar diagnose`
+- [Standalone CLI & freehire API](docs/cli.md) — Direct CLI ingestion and deterministic rules
+- [Security & privacy](SECURITY.md) — Encryption, data boundaries, and reporting vulnerabilities
 
-- **Personal workspace**: editable search presets or AI-suggested queries, daily overview, and full run history — [Your workspace](docs/personal-workspace.md)
-- **Scheduling**: optional automated runs every few hours or days — [Pipeline scheduling](docs/scheduling.md)
-- **Notifications & Telegram bot**: optional email or Telegram digests (**Connectors → Notifications**) and private bot commands — [Telegram commands](docs/telegram-commands.md)
-- **Application tracking & notes**: manual stages, outcomes, funnel, and private company/position notes (never sent to AI; Job Radar never auto-applies) — [Applications](docs/applications.md), [Company notes](docs/company-library.md)
-- **More docs**: [Dashboard setup](docs/dashboard.md), [CLI usage](docs/usage.md), [System health & alerts](docs/observability-setup.md), [Development credentials](docs/development-credentials.md), and [AGENTS.md](AGENTS.md)
+### For AI agents & contributors
+- [AGENTS.md](AGENTS.md) — Project contract, commands, invariants, and subsystem routing
+- [Subsystem invariant guides](docs/agents/) — Auth/security, profile/search, evaluation/tracking, worker/notifications, web/UI, legacy CLI
+- [Documentation index](docs/index.md) — Full index of guides and [Architecture Decision Records](docs/adr/)
+- [Database schema inventory](docs/schema-inventory.md) — Live SQLite tables, ownership, and erasure boundaries
+- [Production deployment & releases](docs/deployment.md) & [Development credentials](docs/development-credentials.md)
+
+## License
+
+[MIT](LICENSE)
