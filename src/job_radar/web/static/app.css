@@ -41,7 +41,6 @@ label:has(input[type="checkbox"], input[type="radio"]) { -webkit-user-select: no
 .logout-button .icon { width: 16px; height: 16px; }
 .sidebar-credit, .auth-credit { font-size: var(--text-meta); color: var(--muted); overflow-wrap: anywhere; }
 .sidebar-credit { margin-top: auto; padding: 14px 12px 0; border-top: 1px solid var(--divider); }
-.auth-credit { padding: 1rem 1.5rem 1.25rem; border-top: 1px solid var(--divider); }
 .sidebar-credit a, .auth-credit a { color: var(--secondary); text-decoration: underline; text-underline-offset: 3px; }
 .sidebar-credit a:hover, .auth-credit a:hover { color: var(--ink); }
 .workspace { margin-left: var(--sidebar-width); min-height: 100svh; display: flex; flex-direction: column; }
@@ -338,7 +337,7 @@ summary { min-height: var(--control-size); padding-block: .75rem; font: var(--co
 /* Authentication uses the available viewport for the task, with natural overflow. */
 .auth-page { min-height: 100svh; display: flex; flex-direction: column; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
 .auth-workspace { width: min(100%, 480px); margin: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
-.auth-header { padding: .75rem 1.5rem 0; }
+.auth-header { padding: .75rem 1.5rem 0; display: flex; align-items: center; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
 .auth-brand { display: inline-flex; align-items: center; gap: .625rem; min-height: 44px; font-weight: 600; }
 .auth-brand .icon { width: 25px; height: 25px; }
 .auth-workspace .main-content { padding: 0; }
@@ -362,7 +361,6 @@ summary { min-height: var(--control-size); padding-block: .75rem; font: var(--co
   .auth-panel { padding: .75rem 0 0; }
   .auth-workspace .main-content > .notice { margin: .75rem 0 0; }
   .auth-workspace .error-panel { margin: 1rem 0 0; }
-  .auth-credit { padding: 1rem 0 0; margin-top: 1rem; }
 }
 .error-panel { border-inline-start: 2px solid var(--signal-negative); margin: 40px auto; max-width: 700px; }
 .error-panel .eyebrow { color: var(--signal-negative); }
