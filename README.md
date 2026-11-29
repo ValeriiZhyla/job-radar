@@ -1,8 +1,6 @@
 # Job Radar
 
-Open the [dashboard](https://jobs.valeriizhyla.com). Sign up and wait for admin approval—we’ll email you when your account is ready. Bring your own OpenRouter key; Telegram is optional. Development runs separately; reviewed PRs merged into `main` deploy automatically. See [deployment](docs/deployment.md) for setup and recovery.
-
-Find engineering opportunities, understand the fit and keep a personal shortlist. Job Radar combines freehire collection, configurable AI evaluation through OpenRouter and optional email/Telegram digests in a dashboard with separate user accounts.
+**Job Radar** is a self-hosted job-search workspace built to save you from manually sifting through hundreds of repetitive postings. It collects vacancies via [freehire](https://github.com/strelov1/freehire), screens and summarizes them against your CV and personal criteria using your own OpenRouter API key (**BYOK** with hard USD limits), and organizes matches into a private inbox and application tracker. You can try the hosted instance at [jobs.valeriizhyla.com](https://jobs.valeriizhyla.com) or deploy your own in minutes with Docker Compose.
 
 ## How it works
 
@@ -36,9 +34,9 @@ flowchart TD
     setup --> pipeline --> act
 ```
 
-## Get started
+## Deployment
 
-Follow the brief [installation & configuration guide](docs/installation.md) (uses [`.env.example`](.env.example)), or start locally with Docker Compose:
+Job Radar runs as three unprivileged Docker containers (`web`, `worker`, and a networkless `cv-parser` sandbox) backed by SQLite.
 
 ```bash
 cp .env.example .env
@@ -47,20 +45,15 @@ docker compose up --build -d
 docker compose exec web job-radar create-user you@example.com --admin
 ```
 
-Open [the dashboard](http://localhost:8805), sign in and configure your interests, rating weights and connections. Credentials are encrypted and private to your account. The dashboard binds to the server's loopback interface.
+Open `http://localhost:8805`, sign in, and add your own OpenRouter API key (and optional Telegram bot) under **Connectors**—personal keys are encrypted per account and never go in `.env`.
 
-Choose editable search presets or let AI suggest queries from your profile. Preview and apply them, check your daily overview and browse full run history. See [your workspace](docs/personal-workspace.md).
+- **Configuration & `.env` reference**: [Installation & configuration](docs/installation.md) (including `JOB_RADAR_REQUIRE_ADMIN_APPROVAL`, optional Google sign-in, SMTP, and health alerts)
+- **Public HTTPS, backups & production releases**: [Deployment](docs/deployment.md) and [Operations](docs/operations.md)
 
-Enable [Telegram commands](docs/telegram-commands.md) to run pipelines and check recent results from your bot.
+## Features & guides
 
-Choose email, Telegram, both or neither in **Connectors → Notifications**. Results remain in the dashboard.
-
-Track [applications](docs/applications.md) through screening, interviews and offers, record rejection or ghosting, and see your funnel.
-
-Use [company notes](docs/company-library.md) to keep private plain-text notes across vacancies for the same employer, alongside per-position notes. Job Radar does not research companies on the web.
-
-See [installation & configuration](docs/installation.md), [dashboard setup](docs/dashboard.md), [CLI usage](docs/usage.md), [operations](docs/operations.md) or [system health & alert setup](docs/observability-setup.md). Machine guidance: [AGENTS.md](AGENTS.md).
-
-For a separate test account and OpenRouter/Telegram credentials from `.env`, see [development credentials](docs/development-credentials.md).
-
-Set an optional [pipeline schedule](docs/scheduling.md) to run automatically every few hours or days.
+- **Personal workspace**: editable search presets or AI-suggested queries, daily overview, and full run history — [Your workspace](docs/personal-workspace.md)
+- **Scheduling**: optional automated runs every few hours or days — [Pipeline scheduling](docs/scheduling.md)
+- **Notifications & Telegram bot**: optional email or Telegram digests (**Connectors → Notifications**) and private bot commands — [Telegram commands](docs/telegram-commands.md)
+- **Application tracking & notes**: manual stages, outcomes, funnel, and private company/position notes (never sent to AI; Job Radar never auto-applies) — [Applications](docs/applications.md), [Company notes](docs/company-library.md)
+- **More docs**: [Dashboard setup](docs/dashboard.md), [CLI usage](docs/usage.md), [System health & alerts](docs/observability-setup.md), [Development credentials](docs/development-credentials.md), and [AGENTS.md](AGENTS.md)
