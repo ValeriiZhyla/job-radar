@@ -56,6 +56,7 @@ Open `http://localhost:8805`, sign in, and add your own OpenRouter API key (and 
 - [Operations & administration](docs/operations.md) — Approval policy, backups, health alerts, and `job-radar diagnose`
 - [Standalone CLI & freehire API](docs/cli.md) — Direct CLI ingestion and deterministic rules
 - [Security & privacy](SECURITY.md) — Encryption, data boundaries, and reporting vulnerabilities
+- [Contributing & CI/CD](CONTRIBUTING.md) — Scope, local tests, PR workflow, and releases
 
 ### For AI agents & contributors
 - [AGENTS.md](AGENTS.md) — Project contract, commands, invariants, and subsystem routing

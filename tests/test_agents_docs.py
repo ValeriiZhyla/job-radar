@@ -59,6 +59,7 @@ def test_agent_instruction_markdown_links_resolve() -> None:
     files = [
         ROOT / "README.md",
         ROOT / "SECURITY.md",
+        ROOT / "CONTRIBUTING.md",
         ROOT_AGENTS,
         *SUBDIR_AGENTS,
         *sorted((ROOT / "docs").glob("*.md")),
