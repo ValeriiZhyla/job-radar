@@ -65,6 +65,17 @@ Open `http://localhost:8805`, sign in, and add your own OpenRouter API key (and 
 - [Database schema inventory](docs/schema-inventory.md) — Live SQLite tables, ownership, and erasure boundaries
 - [Production deployment & releases](docs/deployment.md) & [Development credentials](docs/development-credentials.md)
 
+## Screenshots
+
+### Selected for you by AI
+![Inbox — Selected for you by AI](docs/screenshots/inbox-ai-match.png)
+
+### Needs human review
+![Inbox — Needs human review](docs/screenshots/inbox-needs-review.png)
+
+### AI mismatch
+![Inbox — AI mismatch](docs/screenshots/inbox-ai-mismatch.png)
+
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) · Created by [Valerii Zhyla](https://github.com/ValeriiZhyla)
