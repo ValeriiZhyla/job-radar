@@ -7,26 +7,18 @@ Find engineering opportunities, understand the fit and keep a personal shortlist
 ## How it works
 
 ```mermaid
----
-config:
-  layout: elk
-  flowchart:
-    curve: linear
-    nodeSpacing: 40
-    rankSpacing: 45
----
 flowchart TD
     subgraph setup ["1. Your profile (private)"]
         direction TB
         CV["CV + Preferences<br/>Target role, locations & criteria"]
-        Search["Search queries<br/>Presets, AI-suggested or manual"]
+        Search["Search and evaluation configuration<br/>Presets, AI-suggested or manual"]
         CV --> Search
     end
 
     subgraph pipeline ["2. Budgeted pipeline (BYOK · USD caps)"]
         direction TB
         Collect["Collect postings<br/>freehire API · recency queue"]
-        Screen["Preliminary AI Screening<br/>Jev · cached"]
+        Screen["Preliminary AI Screening<br/>Jev · CV & criteria · cached"]
         Verify["AI Verification & Summarization<br/>Luna · cited evidence & fit brief"]
         Rank["Local Ranking & Triage<br/>Deterministic weights & salary math"]
         Collect --> Screen --> Verify --> Rank
@@ -41,10 +33,7 @@ flowchart TD
         Inbox -.-> Notify
     end
 
-    CV -.-> Screen
-    CV -.-> Verify
-    Search --> Collect
-    Rank --> Inbox
+    setup --> pipeline --> act
 ```
 
 ## Get started
