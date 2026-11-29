@@ -10,25 +10,25 @@ Find engineering opportunities, understand the fit and keep a personal shortlist
 flowchart TD
     subgraph setup ["1. Your profile (private)"]
         direction TB
-        CV["CV + Preferences<br/>Target role, locations & criteria"]
-        Search["Search and evaluation configuration<br/>Presets, AI-suggested or manual"]
+        CV["CV & preferences<br/>Target role, locations & salary"]
+        Search["Search & evaluation setup<br/>Queries, criteria & weights"]
         CV --> Search
     end
 
-    subgraph pipeline ["2. AI Pipeline (BYOK)"]
+    subgraph pipeline ["2. AI pipeline (OpenRouter · BYOK)"]
         direction TB
         Collect["Collect postings<br/>freehire API"]
-        Screen["Preliminary AI Screening<br/>Jev · CV & criteria"]
-        Verify["AI Verification & Summarization<br/>Luna · cited evidence & fit brief"]
-        Rank["Local Ranking & Triage"]
+        Screen["Preliminary AI screening<br/>Jev"]
+        Verify["AI verification & summarization<br/>Luna · cited evidence & fit brief"]
+        Rank["Local ranking & triage"]
         Collect --> Screen --> Verify --> Rank
     end
 
     subgraph act ["3. Your workspace"]
         direction TB
-        Inbox["Triaged Inbox<br/>AI match · Needs review · Mismatch"]
-        Track["Plan and Track Applications"]
-        Notify["Match Notifications<br/>Email · Telegram bot"]
+        Inbox["Triaged inbox<br/>Match · Needs review · Mismatch"]
+        Track["Plan & track applications"]
+        Notify["Match notifications<br/>Email · Telegram bot"]
         Inbox --> Track
         Inbox -.-> Notify
     end
