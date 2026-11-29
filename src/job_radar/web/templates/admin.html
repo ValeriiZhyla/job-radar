@@ -11,7 +11,7 @@
       <label class="checkbox"><input type="radio" name="require_admin_approval" value="true" {{ 'checked' if policy.required else '' }}><span>Require administrator approval</span></label>
       <label class="checkbox"><input type="radio" name="require_admin_approval" value="false" {{ 'checked' if not policy.required else '' }}><span>Approve automatically after email verification</span></label>
     </fieldset>
-    <p class="small muted">Default from <code>JOB_RADAR_REQUIRE_ADMIN_APPROVAL</code>: {{ 'required' if policy.env_default else 'automatic' }}{{ ' · overridden in dashboard' if policy.source == 'dashboard' else '' }}. Applies to new signups only; disabled and existing pending accounts stay unchanged.</p>
+    <p class="small muted">Server default: {{ 'required' if policy.env_default else 'automatic' }}{{ ' · overridden in dashboard' if policy.source == 'dashboard' else '' }}. Applies to new signups only; disabled and existing pending accounts stay unchanged.</p>
     <button class="button primary">Save registration policy</button>
   </form>
   <form action="/admin/notifications" method="post" class="spacing-top"><input type="hidden" name="csrf" value="{{ csrf }}">
