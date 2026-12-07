@@ -273,13 +273,12 @@ def install(app, forms,db_path,vault,config,render,auth,recent_auth,session_resp
         if request.url.path.startswith('/admin/maintenance/'):selected='health'
         if selected=='mcp':
             from job_radar.platform import mcp_oauth
-            if not mcp_oauth.enabled():
-                raise HTTPException(404,'Remote MCP is disabled on this server')
+            mcp_eligible=bool(getattr(app.state,'mcp_eligible',False))
             with Store(db_path) as store:
-                mcp_config=mcp_oauth.load_config(store)
+                mcp_config=mcp_oauth.load_config(store) if mcp_eligible else mcp_oauth.MCPConfig(endpoint_mode='disabled')
                 mcp_defaults=mcp_oauth.env_defaults()
                 mcp_summary=mcp_oauth.admin_summary(store,queue=getattr(app.state,'mcp_queue',None))
-            return render(request,'admin_mcp.html',active='admin',selected='mcp',mcp_config=mcp_config,mcp_defaults=mcp_defaults,mcp_summary=mcp_summary,mcp_url=(os.getenv('JOB_RADAR_PUBLIC_ORIGIN','').rstrip('/')+'/mcp'),suppress_saved_banner=True)
+            return render(request,'admin_mcp.html',active='admin',selected='mcp',mcp_eligible=mcp_eligible,mcp_config=mcp_config,mcp_defaults=mcp_defaults,mcp_summary=mcp_summary,mcp_url=(os.getenv('JOB_RADAR_PUBLIC_ORIGIN','').rstrip('/')+'/mcp'),suppress_saved_banner=True)
         if selected=='telegram':
             with Store(db_path) as store:
                 bot_summary=shared_telegram.summary(store,vault)

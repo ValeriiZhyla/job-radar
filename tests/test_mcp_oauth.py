@@ -341,11 +341,53 @@ def test_connected_apps_list_admin_switch_and_password_change(remote):
 def test_account_and_admin_hide_remote_mcp_when_disabled(platform, monkeypatch):  # noqa: F811
     db, key, *_ = platform
     monkeypatch.delenv('JOB_RADAR_REMOTE_MCP', raising=False)
+    monkeypatch.delenv('JOB_RADAR_PUBLIC_ORIGIN', raising=False)
     with TestClient(create_app(db, key)) as client:
         sign_in(client)
         assert 'connected-apps' not in client.get('/account').text
-        assert 'view=mcp' not in client.get('/admin').text
-        assert client.get('/admin?view=mcp').status_code == 404
+        admin_mcp = client.get('/admin?view=mcp')
+        assert admin_mcp.status_code == 200 and 'Unavailable' in admin_mcp.text and 'HTTPS and Secure cookies required' in admin_mcp.text
+        assert client.post('/admin/mcp/config', data={'csrf': csrf(client), 'endpoint_mode': 'active'}).status_code == 400
+        assert client.post('/oauth/register', json={}).status_code == 404
+        assert client.get('/.well-known/oauth-authorization-server/oauth').status_code == 404
+        assert client.post('/mcp', json={}).status_code == 404
+
+
+def test_admin_can_activate_and_disable_remote_mcp_live_on_https(platform, monkeypatch):  # noqa: F811
+    db, key, alice, _ = platform
+    monkeypatch.delenv('JOB_RADAR_REMOTE_MCP', raising=False)
+    monkeypatch.setenv('JOB_RADAR_PUBLIC_ORIGIN', ORIGIN)
+    with TestClient(create_app(db, key, secure_cookies=True), base_url=ORIGIN) as client:
+        sign_in(client)
+        # Off by default on HTTPS until activated in /admin?view=mcp: all MCP/OAuth routes return 404.
+        assert client.app.state.mcp_config.endpoint_mode == 'disabled'
+        assert 'connected-apps' not in client.get('/account').text
+        assert client.get('/.well-known/oauth-authorization-server/oauth').status_code == 404
+        assert client.get('/.well-known/oauth-protected-resource/mcp').status_code == 404
+        assert client.post('/oauth/register', json={}).status_code == 404
+        assert client.post('/mcp', json={}).status_code == 404
+        assert client.get('/oauth/consent?request=' + 'x' * 30).status_code == 404
+        # Admin activates Remote MCP live without restarting web.
+        page = client.get('/admin?view=mcp')
+        assert page.status_code == 200 and 'data-mcp-mode>Disabled' in page.text
+        activated = client.post('/admin/mcp/config', data={'csrf': csrf(client), 'endpoint_mode': 'active'}, follow_redirects=False)
+        assert activated.status_code == 303 and activated.headers['location'] == '/admin?view=mcp&saved=1'
+        assert client.get('/.well-known/oauth-authorization-server/oauth').status_code == 200
+        assert client.get('/.well-known/oauth-protected-resource/mcp').status_code == 200
+        assert 'id="connected-apps"' in client.get('/account').text
+        tokens = connect(client)[3]
+        assert access(db, tokens['access_token']) is not None
+        # Switching back to disabled immediately hides Connected apps and returns 404 on /oauth/* and /mcp.
+        disabled = client.post('/admin/mcp/config', data={'csrf': csrf(client), 'endpoint_mode': 'disabled'}, follow_redirects=False)
+        assert disabled.status_code == 303
+        assert 'connected-apps' not in client.get('/account').text
+        assert client.get('/.well-known/oauth-authorization-server/oauth').status_code == 404
+        assert client.post('/mcp', headers={'Authorization': 'Bearer ' + tokens['access_token']}, json={}).status_code == 404
+        # Re-activating persists across app restarts via app_settings even with JOB_RADAR_REMOTE_MCP=false.
+        assert client.post('/admin/mcp/config', data={'csrf': csrf(client), 'endpoint_mode': 'active'}, follow_redirects=False).status_code == 303
+    with TestClient(create_app(db, key, secure_cookies=True), base_url=ORIGIN) as restarted:
+        assert restarted.app.state.mcp_config.endpoint_mode == 'active'
+        assert restarted.get('/.well-known/oauth-authorization-server/oauth').status_code == 200
 
 
 def test_google_only_consent_reauth_preserves_request_token(platform, monkeypatch):  # noqa: F811

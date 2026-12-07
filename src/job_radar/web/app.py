@@ -62,8 +62,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         vault = Vault(key_path)
         telemetry.touch_heartbeat("web", store=initial, status="ok")
     from job_radar.platform import mcp_oauth
-    remote_mcp = mcp_oauth.enabled()
-    if remote_mcp and (not public_origin.startswith('https://') or not secure_cookies):
+    remote_mcp_env = mcp_oauth.enabled()
+    mcp_eligible = public_origin.startswith('https://') and bool(secure_cookies)
+    if remote_mcp_env and not mcp_eligible:
         raise ValueError('JOB_RADAR_REMOTE_MCP requires an https:// JOB_RADAR_PUBLIC_ORIGIN and Secure cookies')
     app = FastAPI(title="Job Radar", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.db_path, app.state.vault = db_path, vault
@@ -162,7 +163,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             client_ip = request.client.host if request.client else "unknown"
             uid = request.state.user["id"] if request.state.user else None
             mcp_grant_id = None
-            if remote_mcp and request.url.path == '/mcp' and getattr(getattr(app.state, 'mcp_config', None), 'endpoint_mode', 'active') != 'paused':
+            if mcp_eligible and request.url.path == '/mcp' and getattr(getattr(app.state, 'mcp_config', None), 'endpoint_mode', 'disabled') in {'active', 'read_only'}:
                 auth_header = request.headers.get('authorization', '')
                 if auth_header.lower().startswith('bearer ') and 8 <= len(auth_header) <= 512 and not app.state.rate_limiter.is_anon_limited(client_ip):
                     access_token = await run_in_threadpool(lookup_mcp_token, auth_header[7:])
@@ -306,7 +307,8 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         if query.get('notice')=='status' and query.get('job','').isdigit() and query.get('before_state') in JOB_STATES and query.get('after_state') in JOB_STATES:
             notice={'job':int(query['job']),'before':query['before_state'],'after':query['after_state'],'return_to':destination(request.url.path) if request.url.path!='/' else inbox_url(request.url.query),
                     'application_revision':query.get('application_revision') if query.get('application_revision','').isdigit() else None}
-        return templates.TemplateResponse(request=request, name=name, context={"user": user, "csrf": user["csrf"] if user else request.cookies.get("jr_login_csrf", ""), "active": active, "public_origin": public_origin or str(request.base_url).rstrip("/"), "remote_mcp": remote_mcp,
+        remote_mcp_active = bool(mcp_eligible and getattr(getattr(app.state, 'mcp_config', None), 'endpoint_mode', 'disabled') != 'disabled')
+        return templates.TemplateResponse(request=request, name=name, context={"user": user, "csrf": user["csrf"] if user else request.cookies.get("jr_login_csrf", ""), "active": active, "public_origin": public_origin or str(request.base_url).rstrip("/"), "remote_mcp": remote_mcp_active,
             'recent_auth_needed':bool(user and time.time()-(user.get('authenticated_at') or 0)>sessions.RECENT_AUTH),'reauth_prompt':bool(getattr(request.state,'reauth_prompt',False)),'workspace_state':workspace,'active_run':active_run,'active_run_status':active_run_status,'deploy_draining':deploy_draining,
             'google_enabled':bool(google_config),'google_reauth':bool(user and not user.get('password_enabled',1)),'google_confirm_available':bool(google_config and user and user.get('google_linked')),'confirm_return':confirm_return,
             'notice':notice,'errors':getattr(request.state,'errors',{}),'draft':getattr(request.state,'safe_form',{}),**context})
@@ -527,7 +529,6 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
     admin_page=install(app,forms,db_path,vault,google_config,render,auth,recent_auth,session_response,read_page)
     from job_radar.web.admin_telegram_routes import install as install_admin_telegram
     install_admin_telegram(app,auth,db_path,forms,recent_auth,vault)
-    if remote_mcp:
-        from job_radar.web.mcp_oauth_routes import install as install_mcp_oauth
-        install_mcp_oauth(app, auth, db_path, forms, read_page, recent_auth, render, vault, public_origin)
+    from job_radar.web.mcp_oauth_routes import install as install_mcp_oauth
+    install_mcp_oauth(app, auth, db_path, forms, read_page, recent_auth, render, vault, public_origin, eligible=mcp_eligible)
     return app

@@ -1,12 +1,18 @@
 {% extends 'base.html' %}{% from '_forms.html' import password_confirmation with context %}
 {% block title %}Remote MCP · Administration · Job Radar{% endblock %}
 {% block content %}
-<div class="page-heading"><div><h1>Remote MCP.</h1><p class="muted"><code>{{ mcp_url }}</code></p></div><span class="tag {{ 'tone-positive' if mcp_config.endpoint_mode == 'active' else 'tone-notice' if mcp_config.endpoint_mode == 'read_only' else 'tone-negative' }}" data-mcp-mode>{{ {'active':'Active','read_only':'Read-only','paused':'Paused'}[mcp_config.endpoint_mode] }}</span></div>
+<div class="page-heading"><div><h1>Remote MCP.</h1>{% if mcp_eligible %}<p class="muted"><code>{{ mcp_url }}</code></p>{% endif %}</div><span class="tag {{ 'tone-positive' if mcp_eligible and mcp_config.endpoint_mode == 'active' else 'tone-notice' if mcp_eligible and mcp_config.endpoint_mode == 'read_only' else 'tone-negative' if mcp_eligible and mcp_config.endpoint_mode == 'paused' else '' }}" data-mcp-mode>{{ 'Unavailable' if not mcp_eligible else {'disabled':'Disabled','active':'Active','read_only':'Read-only','paused':'Paused'}[mcp_config.endpoint_mode] }}</span></div>
 {% include '_admin_navigation.html' %}
 
 {% if request.query_params.get('saved') == '1' %}<div class="notice notice-positive spacing-top" role="status">Remote MCP settings saved and applied live.</div>{% endif %}
 {% if request.query_params.get('reset') == '1' %}<div class="notice spacing-top" role="status">Remote MCP settings reset to server defaults.</div>{% endif %}
 
+{% if not mcp_eligible %}
+<section class="panel spacing-top" aria-labelledby="mcp-unavailable-heading">
+  <h2 id="mcp-unavailable-heading">HTTPS and Secure cookies required</h2>
+  <p class="muted">Remote MCP can be activated directly from this page once the server runs with an <code>https://</code> <code>JOB_RADAR_PUBLIC_ORIGIN</code> and <code>JOB_RADAR_SECURE_COOKIES=true</code> (for example using <code>compose.public.yaml</code>).</p>
+</section>
+{% else %}
 <section class="panel spacing-top" aria-labelledby="mcp-status-heading">
   <h2 id="mcp-status-heading">Live aggregates</h2>
   <dl class="operations-metrics spacing-top">
@@ -21,9 +27,10 @@
   <div class="section-bar"><h2 id="mcp-access-heading">Endpoint &amp; assistant registration</h2><span class="tag {{ 'tone-positive' if mcp_config.registration_open else 'tone-notice' }}" data-mcp-registration>{{ 'Open' if mcp_config.registration_open else 'Closed' }}</span></div>
   <form action="/admin/mcp/config" method="post"{{ ' data-recent-auth' if recent_auth_needed else '' }}><input type="hidden" name="csrf" value="{{ csrf }}">{{ password_confirmation(recent_auth_needed) }}
     <fieldset class="execution-choice"><legend>Endpoint mode</legend>
+      <label class="checkbox"><input type="radio" name="endpoint_mode" value="disabled" {{ 'checked' if mcp_config.endpoint_mode == 'disabled' else '' }}><span>Disabled — turn off /mcp, /oauth/* and Connected apps (HTTP 404)</span></label>
       <label class="checkbox"><input type="radio" name="endpoint_mode" value="active" {{ 'checked' if mcp_config.endpoint_mode == 'active' else '' }}><span>Active — allow read, write and run scopes as approved per grant</span></label>
       <label class="checkbox"><input type="radio" name="endpoint_mode" value="read_only" {{ 'checked' if mcp_config.endpoint_mode == 'read_only' else '' }}><span>Read-only — pause write and run tools globally while keeping reads working</span></label>
-      <label class="checkbox"><input type="radio" name="endpoint_mode" value="paused" {{ 'checked' if mcp_config.endpoint_mode == 'paused' else '' }}><span>Paused — return HTTP 503 for all /mcp calls immediately</span></label>
+      <label class="checkbox"><input type="radio" name="endpoint_mode" value="paused" {{ 'checked' if mcp_config.endpoint_mode == 'paused' else '' }}><span>Paused — return HTTP 503 for all /mcp calls while keeping Connected apps available</span></label>
     </fieldset>
     <fieldset class="execution-choice spacing-top"><legend>May new AI assistants register for remote MCP?</legend>
       <label class="checkbox"><input type="radio" name="open" value="1" {{ 'checked' if mcp_config.registration_open else '' }}><span>Allow new assistants to register</span></label>
@@ -64,4 +71,5 @@
     </div>
   </form>
 </section>
+{% endif %}
 {% endblock %}

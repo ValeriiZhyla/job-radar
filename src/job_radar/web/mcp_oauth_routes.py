@@ -26,7 +26,22 @@ MAX_MCP_BODY = 256 * 1024
 METADATA_PATH = '/.well-known/oauth-authorization-server' + ISSUER_PATH
 
 
-def authorization_routes(provider, origin):
+class _DisabledGuard:
+    """ASGI wrapper returning 404 for /oauth/* and /.well-known/oauth-* while Remote MCP is disabled."""
+
+    def __init__(self, inner, get_config):
+        self.inner = inner
+        self.get_config = get_config
+
+    async def __call__(self, scope, receive, send):
+        if self.get_config().endpoint_mode == 'disabled':
+            response = JSONResponse({'detail': 'Not Found'}, status_code=404)
+            await response(scope, receive, send)
+            return
+        await self.inner(scope, receive, send)
+
+
+def authorization_routes(provider, origin, get_config):
     """SDK authorization-server routes re-rooted under /oauth (signup keeps /register)."""
     routes = create_auth_routes(
         provider=provider,
@@ -38,7 +53,7 @@ def authorization_routes(provider, origin):
     rerooted = []
     for route in routes:
         path = METADATA_PATH if route.path == '/.well-known/oauth-authorization-server' else ISSUER_PATH + route.path
-        rerooted.append(Route(path, endpoint=route.endpoint, methods=sorted(route.methods or ())))
+        rerooted.append(Route(path, endpoint=_DisabledGuard(route.app, get_config), methods=sorted(route.methods or ())))
     return rerooted
 
 
@@ -61,14 +76,19 @@ class _ScopedBearerAuthBackend(BearerAuthBackend):
 
 
 class _EndpointModeGuard:
-    """ASGI wrapper enforcing paused mode with HTTP 503 before token verification or queuing."""
+    """ASGI wrapper enforcing disabled (404) and paused (503) modes before token verification or queuing."""
 
     def __init__(self, inner, get_config):
         self.inner = inner
         self.get_config = get_config
 
     async def __call__(self, scope, receive, send):
-        if self.get_config().endpoint_mode == 'paused':
+        mode = self.get_config().endpoint_mode
+        if mode == 'disabled':
+            response = JSONResponse({'detail': 'Not Found'}, status_code=404)
+            await response(scope, receive, send)
+            return
+        if mode == 'paused':
             response = JSONResponse(
                 {'error': 'service_unavailable', 'error_description': 'Remote MCP is temporarily paused by an administrator.'},
                 status_code=503,
@@ -114,32 +134,62 @@ def mount_mcp(app, provider, origin, db_path, vault):
         db_path, vault=vault, baselines=app.state.baselines,
         fair_queue=app.state.mcp_queue, get_config=lambda: app.state.mcp_config,
     )
-    manager = StreamableHTTPSessionManager(
-        app=server, stateless=True, json_response=True, max_request_body_size=MAX_MCP_BODY,
-        # TrustedHostMiddleware already validates Host for the whole app.
-        security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    holder = {'manager': None}
+
+    async def mcp_asgi(scope, receive, send):
+        manager = holder['manager']
+        if manager is None:
+            response = JSONResponse(
+                {'error': 'service_unavailable', 'error_description': 'Remote MCP is not ready.'},
+                status_code=503,
+            )
+            await response(scope, receive, send)
+            return
+        await StreamableHTTPASGIApp(manager)(scope, receive, send)
+
     inner = AuthenticationMiddleware(
-        AuthContextMiddleware(RequireAuthMiddleware(StreamableHTTPASGIApp(manager), ['read'], build_resource_metadata_url(resource))),
+        AuthContextMiddleware(RequireAuthMiddleware(mcp_asgi, ['read'], build_resource_metadata_url(resource))),
         backend=_ScopedBearerAuthBackend(ProviderTokenVerifier(provider), resource_server_url=resource))
     app.router.routes.append(Route(MCP_PATH, endpoint=_EndpointModeGuard(inner, lambda: app.state.mcp_config)))
-    app.router.routes.extend(create_protected_resource_routes(
-        resource_url=resource, authorization_servers=[AnyHttpUrl(origin + ISSUER_PATH)], scopes_supported=list(mcp_oauth.SCOPES)))
+    protected = create_protected_resource_routes(
+        resource_url=resource, authorization_servers=[AnyHttpUrl(origin + ISSUER_PATH)], scopes_supported=list(mcp_oauth.SCOPES))
+    for route in protected:
+        app.router.routes.append(Route(route.path, endpoint=_DisabledGuard(route.app, lambda: app.state.mcp_config), methods=sorted(route.methods or ())))
     previous = app.router.lifespan_context
 
     @asynccontextmanager
     async def lifespan(application):
-        async with manager.run(), previous(application) as state:
-            yield state
+        manager = StreamableHTTPSessionManager(
+            app=server, stateless=True, json_response=True, max_request_body_size=MAX_MCP_BODY,
+            # TrustedHostMiddleware already validates Host for the whole app.
+            security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+        prior = holder['manager']
+        holder['manager'] = manager
+        try:
+            async with manager.run(), previous(application) as state:
+                yield state
+        finally:
+            holder['manager'] = prior
     app.router.lifespan_context = lifespan
 
 
-def install(app, auth, db_path, forms, read_page, recent_auth, render, vault, origin):
-    """Install only when remote MCP is enabled; create_app has already checked HTTPS and Secure cookies."""
-    provider = mcp_oauth.Provider(db_path, vault, origin)
-    app.router.routes.extend(authorization_routes(provider, origin))
-    mount_mcp(app, provider, origin, db_path, vault)
+def install(app, auth, db_path, forms, read_page, recent_auth, render, vault, origin, *, eligible=True):
+    """Install Remote MCP admin controls always; mount /oauth and /mcp only when HTTPS + Secure cookies are configured."""
+    app.state.mcp_eligible = bool(eligible)
+    if eligible:
+        provider = mcp_oauth.Provider(db_path, vault, origin)
+        app.router.routes.extend(authorization_routes(provider, origin, lambda: app.state.mcp_config))
+        mount_mcp(app, provider, origin, db_path, vault)
+    else:
+        app.state.mcp_config = mcp_oauth.MCPConfig(endpoint_mode='disabled')
+        app.state.mcp_queue = None
+
+    def _require_enabled():
+        if not app.state.mcp_eligible or app.state.mcp_config.endpoint_mode == 'disabled':
+            raise HTTPException(404, 'Not Found')
 
     def consent_page(request, token, *, errors=None, status=200, selected_scopes=()):
+        _require_enabled()
         with Store(db_path) as store:
             pending = mcp_oauth.pending_request(store, token)
         if not pending:
@@ -152,51 +202,57 @@ def install(app, auth, db_path, forms, read_page, recent_auth, render, vault, or
         response.status_code = status
         return response
 
-    @read_page('/oauth/consent')
-    def consent(request: Request):
-        auth(request)
-        return consent_page(request, request.query_params.get('request', ''))
+    if eligible:
+        @read_page('/oauth/consent')
+        def consent(request: Request):
+            _require_enabled()
+            auth(request)
+            return consent_page(request, request.query_params.get('request', ''))
 
-    @app.post('/oauth/consent')
-    def decide(request: Request, data=Depends(forms.authenticated_password)):
-        user = auth(request)
-        token = str(data.get('request', ''))
-        with Store(db_path) as store:
-            pending = mcp_oauth.pending_request(store, token)
-        if not pending:
-            raise HTTPException(400, 'This authorization request expired. Start the connection again from your assistant.')
-        if data.get('decision') != 'approve':
+        @app.post('/oauth/consent')
+        def decide(request: Request, data=Depends(forms.authenticated_password)):
+            _require_enabled()
+            user = auth(request)
+            token = str(data.get('request', ''))
             with Store(db_path) as store:
-                target = mcp_oauth.deny(store, token)
-            return RedirectResponse(target, 303)
-        granted = [scope for scope in mcp_oauth.ELEVATED_SCOPES if data.get('scope_' + scope) == 'on' and scope in pending['elevated']]
-        if granted:
+                pending = mcp_oauth.pending_request(store, token)
+            if not pending:
+                raise HTTPException(400, 'This authorization request expired. Start the connection again from your assistant.')
+            if data.get('decision') != 'approve':
+                with Store(db_path) as store:
+                    target = mcp_oauth.deny(store, token)
+                return RedirectResponse(target, 303)
+            granted = [scope for scope in mcp_oauth.ELEVATED_SCOPES if data.get('scope_' + scope) == 'on' and scope in pending['elevated']]
+            if granted:
+                try:
+                    recent_auth(request, data)  # Write and run access are high-impact security changes.
+                except HTTPException as exc:
+                    if exc.status_code not in {400, 428, 429}:
+                        raise
+                    request.state.reauth_prompt = exc.status_code == 428
+                    return consent_page(request, token, errors={'form': str(exc.detail)}, status=exc.status_code, selected_scopes=granted)
             try:
-                recent_auth(request, data)  # Write and run access are high-impact security changes.
-            except HTTPException as exc:
-                if exc.status_code not in {400, 428, 429}:
-                    raise
-                request.state.reauth_prompt = exc.status_code == 428
-                return consent_page(request, token, errors={'form': str(exc.detail)}, status=exc.status_code, selected_scopes=granted)
-        try:
-            with Store(db_path) as store:
-                target = mcp_oauth.approve(store, user['id'], token, granted)
-        except mcp_oauth.ConsentError as exc:
-            raise HTTPException(400, str(exc)) from None
-        return RedirectResponse(target, 303)
+                with Store(db_path) as store:
+                    target = mcp_oauth.approve(store, user['id'], token, granted)
+            except mcp_oauth.ConsentError as exc:
+                raise HTTPException(400, str(exc)) from None
+            return RedirectResponse(target, 303)
 
-    @app.post('/account/connected-apps/{grant_id}/revoke')
-    def revoke_app(request: Request, grant_id: int, data=Depends(forms.authenticated)):
-        user = auth(request)
-        with Store(db_path) as store, store.transaction():
-            if not mcp_oauth.revoke_grant(store, user['id'], grant_id):
-                raise HTTPException(404, 'Connected app not found')
-        return RedirectResponse('/account#connected-apps', 303)
+        @app.post('/account/connected-apps/{grant_id}/revoke')
+        def revoke_app(request: Request, grant_id: int, data=Depends(forms.authenticated)):
+            _require_enabled()
+            user = auth(request)
+            with Store(db_path) as store, store.transaction():
+                if not mcp_oauth.revoke_grant(store, user['id'], grant_id):
+                    raise HTTPException(404, 'Connected app not found')
+            return RedirectResponse('/account#connected-apps', 303)
 
     @app.post('/admin/mcp-registration')
     def registration_switch(request: Request, data=Depends(forms.authenticated_password)):
         actor = auth(request, admin=True)
         recent_auth(request, data)
+        if not app.state.mcp_eligible:
+            raise HTTPException(400, 'Remote MCP requires an https:// JOB_RADAR_PUBLIC_ORIGIN and Secure cookies.')
         if data.get('open') not in {'1', '0'}:
             raise HTTPException(400, 'Choose whether assistants may register.')
         is_open = data.get('open') == '1'
@@ -211,6 +267,8 @@ def install(app, auth, db_path, forms, read_page, recent_auth, render, vault, or
     def update_config(request: Request, data=Depends(forms.authenticated_password)):
         actor = auth(request, admin=True)
         recent_auth(request, data)
+        if not app.state.mcp_eligible:
+            raise HTTPException(400, 'Remote MCP requires an https:// JOB_RADAR_PUBLIC_ORIGIN and Secure cookies.')
         action = str(data.get('action', 'save')).strip()
         if action == 'reset':
             with Store(db_path) as store, store.transaction():

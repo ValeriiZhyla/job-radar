@@ -13,7 +13,7 @@ def install(app, auth, db_path, forms, read_page, recent_auth, render):
     def account(request: Request):
         user = auth(request)
         from job_radar.platform import mcp_oauth
-        remote_mcp = mcp_oauth.enabled()
+        remote_mcp = bool(getattr(request.app.state, 'mcp_eligible', False) and getattr(getattr(request.app.state, 'mcp_config', None), 'endpoint_mode', 'disabled') != 'disabled')
         with Store(db_path) as store:
             devices=sessions.devices(store,user['id'])
             settings=store.settings(user['id'])
