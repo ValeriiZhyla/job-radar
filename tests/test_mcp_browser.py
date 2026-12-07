@@ -164,13 +164,29 @@ def test_remote_mcp_consent_connected_apps_and_admin_ui(browser_factory, platfor
 
         page.goto(origin + '/admin?view=mcp')
         expect(page.get_by_role('heading', name='Remote MCP.')).to_be_visible()
+        for disclosure_id in ('mcp-concurrency', 'mcp-rate-limits', 'mcp-quotas'):
+            assert not page.locator(f'#{disclosure_id}').evaluate('el => el.open')
         for scale in ('100%', '200%'):
             page.evaluate('v=>document.documentElement.style.fontSize=v', scale)
-            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), ('admin_mcp', scale)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), ('admin_mcp_collapsed', scale)
+        page.evaluate('document.documentElement.style.fontSize="100%"')
+        for disclosure_id in ('mcp-concurrency', 'mcp-rate-limits', 'mcp-quotas'):
+            page.locator(f'#{disclosure_id} > summary').click()
+            assert page.locator(f'#{disclosure_id}').evaluate('el => el.open')
+        for scale in ('100%', '200%'):
+            page.evaluate('v=>document.documentElement.style.fontSize=v', scale)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), ('admin_mcp_expanded', scale)
         page.evaluate('document.documentElement.style.fontSize="100%"')
         page.get_by_label('HTTP req/min per grant (10–600)').fill('90')
-        submit_native(page, page.get_by_role('button', name='Save limits', exact=True))
+        submit_native(page, page.get_by_role('button', name='Save rate limits', exact=True))
         expect(page.get_by_text('Remote MCP settings saved and applied live.')).to_be_visible()
         assert app.state.mcp_config.grant_rpm == 90
+        expect(page.locator('#mcp-rate-limits > summary')).to_contain_text('90/grant')
+        expect(page.get_by_role('button', name='Reset to server defaults', exact=True)).to_be_visible()
+        page.locator('#mcp-quotas > summary').click()
+        page.get_by_label('Writes / 10m per grant (1–120)').fill('25')
+        submit_native(page, page.get_by_role('button', name='Save quotas', exact=True))
+        expect(page.get_by_text('Remote MCP settings saved and applied live.')).to_be_visible()
+        assert app.state.mcp_config.writes_per_10m == 25
         assert not page_errors
         context.close()

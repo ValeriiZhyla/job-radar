@@ -992,6 +992,21 @@ button.stage-pill:hover { border-color: var(--ink); color: var(--ink); }
 .application-maintenance > summary { min-height: var(--control-size); align-content: center; cursor: pointer; }
 .application-maintenance[open] > summary { margin-bottom: 1rem; }
 .application-remove { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; border-top: 1px solid var(--line); padding-top: 1.25rem; margin-top: .25rem; }
+.mcp-access-cap { max-width: 22rem; }
+.mcp-disclosure > summary { padding-block: .35rem; }
+.mcp-disclosure-head { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; vertical-align: baseline; }
+.mcp-disclosure-head strong { font-weight: 600; color: var(--ink); }
+.mcp-disclosure[open] > summary { margin-bottom: 18px; }
+.mcp-quota-group h3 { margin: 0 0 4px; font-size: var(--text-body); font-weight: 600; }
+.mcp-quota-group > p { margin: 0 0 10px; }
+.mcp-quota-table { margin-top: 0; }
+.mcp-quota-table th[scope="row"] { color: var(--ink); font-size: var(--text-ui); font-weight: 400; vertical-align: middle; width: 7.5rem; }
+.mcp-quota-table td { padding: 10px 10px; vertical-align: middle; }
+.mcp-quota-table input[type="number"] { margin-top: 0; width: 100%; min-width: 6.5rem; max-width: 11rem; }
+.mcp-range { display: block; margin-top: 4px; }
+.mcp-reset-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.mcp-reset-bar > p { margin: 0; flex: 1 1 260px; }
+.mcp-reset-bar > form { margin: 0; flex: 0 0 auto; }
 @media (max-width: 1000px) {
   .application-notes { grid-template-columns: minmax(0,1fr); }
 }

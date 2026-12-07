@@ -287,8 +287,10 @@ def install(app, auth, db_path, forms, read_page, recent_auth, render, vault, or
         if not updates:
             raise HTTPException(400, 'Choose at least one Remote MCP setting to update.')
         with Store(db_path) as store, store.transaction():
+            before = mcp_oauth.load_config(store)
             updated = mcp_oauth.save_config(store, updates)
-            audit_action = f"mcp_mode_{updates['endpoint_mode']}" if 'endpoint_mode' in updates and len(updates) <= 2 else 'mcp_config_updated'
+            access_only = set(updates) <= {'endpoint_mode', 'registration_open', 'max_grants_per_user'}
+            audit_action = f"mcp_mode_{updates['endpoint_mode']}" if access_only and 'endpoint_mode' in updates and updates['endpoint_mode'] != before.endpoint_mode else 'mcp_config_updated'
             operations.event(store, actor['id'], actor['id'], audit_action)
         apply_runtime_config(app, updated)
         return RedirectResponse('/admin?view=mcp&saved=1', 303)
