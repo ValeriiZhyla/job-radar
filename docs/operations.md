@@ -7,6 +7,7 @@ Administrators manage accounts under **Administration** (`/admin`):
 - **Registration approval policy**: Switch live between **Require administrator approval** and **Approve automatically after email verification** (defaults to `JOB_RADAR_REQUIRE_ADMIN_APPROVAL` from `.env`, failing closed to required).
 - **Pending queue**: Approve/reject accounts individually or click **Approve all pending (N)** to approve the entire verified waitlist at once.
 - **Operations** (`/admin?view=operations`): View bounded per-account run/cost aggregates, pause/resume schedules, cancel runs, or disable accounts. Private CVs, notes, evaluations, and credentials are never exposed.
+- **Remote MCP** (`/admin?view=mcp`): On HTTPS + Secure-cookie deployments, activate or disable remote MCP live (`disabled`, `active`, `read_only`, `paused`), pause dynamic client registration, inspect aggregate grant/traffic/queue metrics, and tune concurrency, rate, and write/run quota overrides (or reset to `.env` `JOB_RADAR_MCP_*` server defaults). See [docs/mcp.md](mcp.md).
 - **First admin bootstrap**: Run `docker compose exec web job-radar create-user you@example.com --admin` (interactive password prompt; no default credentials).
 
 ## Service health, logs & alerting
