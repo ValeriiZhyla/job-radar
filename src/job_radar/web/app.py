@@ -89,6 +89,9 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         with Store(db_path) as store:
             return store.session(token)
 
+    def lookup_mcp_token(raw_token):
+        return mcp_oauth.verify_access_token(db_path, raw_token)
+
     def renew_session(token, force):
         with Store(db_path) as store:
             return sessions.renew(store, token, force=force)
@@ -137,7 +140,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         if request is not None and (
             request.url.path in {google_auth.CALLBACK, '/verify-email', '/reset-password'}
-            or request.url.path.startswith(('/join/', '/oauth/', '/.well-known/oauth-'))
+            or (request.url.path.startswith(('/join/', '/oauth/', '/.well-known/oauth-')) and request.url.path != '/oauth/consent')
             or (request.url.path == '/email/unsubscribe' and 'token' in request.query_params)
         ):
             response.headers['Referrer-Policy'] = 'no-referrer'
@@ -158,7 +161,16 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         if not is_static and request.url.path != "/healthz":
             client_ip = request.client.host if request.client else "unknown"
             uid = request.state.user["id"] if request.state.user else None
-            decision = app.state.rate_limiter.check(request.method, request.url.path, client_ip=client_ip, user_id=uid)
+            mcp_grant_id = None
+            if remote_mcp and request.url.path == '/mcp' and getattr(getattr(app.state, 'mcp_config', None), 'endpoint_mode', 'active') != 'paused':
+                auth_header = request.headers.get('authorization', '')
+                if auth_header.lower().startswith('bearer ') and 8 <= len(auth_header) <= 512 and not app.state.rate_limiter.is_anon_limited(client_ip):
+                    access_token = await run_in_threadpool(lookup_mcp_token, auth_header[7:])
+                    if access_token is not None:
+                        request.scope['_mcp_access_token'] = access_token
+                        mcp_grant_id, uid = access_token.grant_id, access_token.subject
+            decision = app.state.rate_limiter.check(request.method, request.url.path, client_ip=client_ip, user_id=uid,
+                                                    mcp_grant_id=mcp_grant_id)
             if not decision.allowed:
                 safe_route = request.url.path if len(request.url.path) <= 80 and request.url.path.count("/") <= 4 else "<rate_limited>"
                 ip_tag = telemetry.user_hash(f"ip:{client_ip}", vault=vault) if client_ip else None
@@ -182,6 +194,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         body_limit = (
             5 * 1024 * 1024 + 16000 if request.url.path == '/preferences/cv/upload'
             else 2 * 1024 * 1024 + 16000 if request.url.path == '/admin/telegram-bot/icon'
+            else 256 * 1024 if request.url.path == '/mcp'
             else 128000
         )
         if request.method == "POST" and (not length.isascii() or not length.isdigit() or len(length)>10 or int(length) > body_limit):
@@ -278,7 +291,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         path=request.url.path
         confirm_return='/connections?section='+('telegram' if '/telegram' in path else 'schedule' if path.endswith('/schedule') else 'ai' if path.endswith('/ai') else 'keys') if path.startswith('/connections') else '/account' if path.startswith('/account') else '/companies/'+path.split('/')[2] if re.match(r'/companies/[0-9]+',path) else destination(path)
         if path.startswith('/admin'):
-            default_view = 'telegram' if path.startswith('/admin/telegram-bot') else 'health' if path.startswith('/admin/maintenance/') else 'operations' if path.startswith('/admin/operations/') else 'pending'
+            default_view = 'telegram' if path.startswith('/admin/telegram-bot') else 'mcp' if path.startswith('/admin/mcp') else 'health' if path.startswith('/admin/maintenance/') else 'operations' if path.startswith('/admin/operations/') else 'pending'
             confirm_return='/admin?view='+request.query_params.get('view',default_view)
             confirm_return=destination(confirm_return,'/admin')
         active='evaluation_ai' if name=='evaluation.html' and context.get('section')=='ai' else 'runs' if name=='run_detail.html' else 'detail' if name=='assessment.html' else name.split('.')[0]
@@ -293,7 +306,7 @@ def create_app(db_path=None, key_path=None, secure_cookies=None):
         if query.get('notice')=='status' and query.get('job','').isdigit() and query.get('before_state') in JOB_STATES and query.get('after_state') in JOB_STATES:
             notice={'job':int(query['job']),'before':query['before_state'],'after':query['after_state'],'return_to':destination(request.url.path) if request.url.path!='/' else inbox_url(request.url.query),
                     'application_revision':query.get('application_revision') if query.get('application_revision','').isdigit() else None}
-        return templates.TemplateResponse(request=request, name=name, context={"user": user, "csrf": user["csrf"] if user else request.cookies.get("jr_login_csrf", ""), "active": active, "public_origin": public_origin or str(request.base_url).rstrip("/"),
+        return templates.TemplateResponse(request=request, name=name, context={"user": user, "csrf": user["csrf"] if user else request.cookies.get("jr_login_csrf", ""), "active": active, "public_origin": public_origin or str(request.base_url).rstrip("/"), "remote_mcp": remote_mcp,
             'recent_auth_needed':bool(user and time.time()-(user.get('authenticated_at') or 0)>sessions.RECENT_AUTH),'reauth_prompt':bool(getattr(request.state,'reauth_prompt',False)),'workspace_state':workspace,'active_run':active_run,'active_run_status':active_run_status,'deploy_draining':deploy_draining,
             'google_enabled':bool(google_config),'google_reauth':bool(user and not user.get('password_enabled',1)),'google_confirm_available':bool(google_config and user and user.get('google_linked')),'confirm_return':confirm_return,
             'notice':notice,'errors':getattr(request.state,'errors',{}),'draft':getattr(request.state,'safe_form',{}),**context})
