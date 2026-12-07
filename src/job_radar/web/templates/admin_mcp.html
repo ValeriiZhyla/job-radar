@@ -36,40 +36,108 @@
       <label class="checkbox"><input type="radio" name="open" value="1" {{ 'checked' if mcp_config.registration_open else '' }}><span>Allow new assistants to register</span></label>
       <label class="checkbox"><input type="radio" name="open" value="0" {{ 'checked' if not mcp_config.registration_open else '' }}><span>Stop new registrations</span></label>
     </fieldset>
-    <p class="small muted">Server defaults: mode {{ mcp_defaults.endpoint_mode }}, registration {{ 'open' if mcp_defaults.registration_open else 'closed' }}{{ ' · overridden in dashboard' if mcp_config.overridden else '' }}. Stopping registration keeps existing connections working; revoke individual access from each account.</p>
-    <button class="button primary">Save access controls</button>
+    <div class="mcp-access-cap spacing-top">
+      <label>Max connected assistants per user (1–50)<input type="number" name="max_grants_per_user" min="1" max="50" value="{{ mcp_config.max_grants_per_user }}" required></label>
+    </div>
+    <p class="small muted">Server defaults: mode {{ mcp_defaults.endpoint_mode }}, registration {{ 'open' if mcp_defaults.registration_open else 'closed' }}, max {{ mcp_defaults.max_grants_per_user }} assistants/user{{ ' · overridden in dashboard' if mcp_config.overridden else '' }}. Stopping registration keeps existing connections working; revoke individual access from each account.</p>
+    <button class="button primary" name="action" value="save">Save access controls</button>
   </form>
 </section>
 
-<section class="panel spacing-top" id="mcp-limits" aria-labelledby="mcp-limits-heading">
-  <h2 id="mcp-limits-heading">Concurrency, rate limits &amp; quotas</h2>
+<details class="panel spacing-top detail-disclosure mcp-disclosure" id="mcp-concurrency">
+  <summary><span class="mcp-disclosure-head"><strong>Concurrency &amp; fair queue</strong><span class="small muted">{{ mcp_config.max_concurrent }} global · {{ mcp_config.max_per_user }}/user · {{ mcp_config.max_queued_total }} queued</span></span></summary>
   <form action="/admin/mcp/config" method="post"{{ ' data-recent-auth' if recent_auth_needed else '' }}><input type="hidden" name="csrf" value="{{ csrf }}">{{ password_confirmation(recent_auth_needed) }}
     <div class="form-grid">
       <label>Global max concurrent calls (1–32)<input type="number" name="max_concurrent" min="1" max="32" value="{{ mcp_config.max_concurrent }}" required></label>
+      <label>Global max queued calls (0–512)<input type="number" name="max_queued_total" min="0" max="512" value="{{ mcp_config.max_queued_total }}" required></label>
       <label>Per-user burst concurrency (1–8)<input type="number" name="max_per_user" min="1" max="8" value="{{ mcp_config.max_per_user }}" required></label>
       <label>Max queued calls per user (0–32)<input type="number" name="max_queued_per_user" min="0" max="32" value="{{ mcp_config.max_queued_per_user }}" required></label>
-      <label>Global max queued calls (0–512)<input type="number" name="max_queued_total" min="0" max="512" value="{{ mcp_config.max_queued_total }}" required></label>
-      <label>HTTP req/min per grant (10–600)<input type="number" name="grant_rpm" min="10" max="600" value="{{ mcp_config.grant_rpm }}" required></label>
-      <label>HTTP req/min per user (10–1000)<input type="number" name="user_rpm" min="10" max="1000" value="{{ mcp_config.user_rpm }}" required></label>
-      <label>HTTP req/min per shared IP (60–20000)<input type="number" name="ip_rpm" min="60" max="20000" value="{{ mcp_config.ip_rpm }}" required></label>
-      <label>Global HTTP req/min (100–20000)<input type="number" name="global_rpm" min="100" max="20000" value="{{ mcp_config.global_rpm }}" required></label>
-      <label>Writes / 10m per grant (1–120)<input type="number" name="writes_per_10m" min="1" max="120" value="{{ mcp_config.writes_per_10m }}" required></label>
-      <label>Writes / 24h per grant (1–1000)<input type="number" name="writes_per_24h" min="1" max="1000" value="{{ mcp_config.writes_per_24h }}" required></label>
-      <label>Writes / 10m per user (1–240)<input type="number" name="user_writes_per_10m" min="1" max="240" value="{{ mcp_config.user_writes_per_10m }}" required></label>
-      <label>Writes / 24h per user (1–2000)<input type="number" name="user_writes_per_24h" min="1" max="2000" value="{{ mcp_config.user_writes_per_24h }}" required></label>
-      <label>Global writes / 10m (10–5000)<input type="number" name="global_writes_per_10m" min="10" max="5000" value="{{ mcp_config.global_writes_per_10m }}" required></label>
-      <label>Runs / 10m per grant (1–10)<input type="number" name="runs_per_10m" min="1" max="10" value="{{ mcp_config.runs_per_10m }}" required></label>
-      <label>Runs / 24h per grant (1–24)<input type="number" name="runs_per_24h" min="1" max="24" value="{{ mcp_config.runs_per_24h }}" required></label>
-      <label>Runs / 10m per user (1–20)<input type="number" name="user_runs_per_10m" min="1" max="20" value="{{ mcp_config.user_runs_per_10m }}" required></label>
-      <label>Runs / 24h per user (1–48)<input type="number" name="user_runs_per_24h" min="1" max="48" value="{{ mcp_config.user_runs_per_24h }}" required></label>
-      <label>Max connected assistants per user (1–50)<input type="number" name="max_grants_per_user" min="1" max="50" value="{{ mcp_config.max_grants_per_user }}" required></label>
     </div>
-    <p class="small muted spacing-top">Server defaults from environment: concurrency {{ mcp_defaults.max_concurrent }} ({{ mcp_defaults.max_per_user }}/user), HTTP {{ mcp_defaults.grant_rpm }}/{{ mcp_defaults.user_rpm }}/{{ mcp_defaults.global_rpm }} rpm, writes {{ mcp_defaults.writes_per_10m }}/10m, runs {{ mcp_defaults.runs_per_24h }}/24h. Changes take effect immediately without restarting.</p>
-    <div class="connection-actions">
-      <button class="button primary" name="action" value="save">Save limits</button>
-      {% if mcp_config.overridden %}<button class="button" name="action" value="reset" formnovalidate data-confirm="Reset all Remote MCP settings to server .env defaults?">Reset to server defaults</button>{% endif %}
-    </div>
+    <p class="small muted spacing-top">Server defaults: {{ mcp_defaults.max_concurrent }} global ({{ mcp_defaults.max_per_user }}/user), {{ mcp_defaults.max_queued_total }} queued ({{ mcp_defaults.max_queued_per_user }}/user). Waiting users are guaranteed 1 round-robin active slot. Changes take effect immediately.</p>
+    <button class="button primary" name="action" value="save">Save concurrency</button>
   </form>
+</details>
+
+<details class="panel spacing-top detail-disclosure mcp-disclosure" id="mcp-rate-limits">
+  <summary><span class="mcp-disclosure-head"><strong>HTTP rate limits</strong><span class="small muted">{{ mcp_config.grant_rpm }}/grant · {{ mcp_config.user_rpm }}/user · {{ mcp_config.ip_rpm }}/IP · {{ mcp_config.global_rpm }} global rpm</span></span></summary>
+  <form action="/admin/mcp/config" method="post"{{ ' data-recent-auth' if recent_auth_needed else '' }}><input type="hidden" name="csrf" value="{{ csrf }}">{{ password_confirmation(recent_auth_needed) }}
+    <div class="form-grid">
+      <label>HTTP req/min per grant (10–600)<input type="number" name="grant_rpm" min="10" max="600" value="{{ mcp_config.grant_rpm }}" required></label>
+      <label>HTTP req/min per shared IP (60–20000)<input type="number" name="ip_rpm" min="60" max="20000" value="{{ mcp_config.ip_rpm }}" required></label>
+      <label>HTTP req/min per user (10–1000)<input type="number" name="user_rpm" min="10" max="1000" value="{{ mcp_config.user_rpm }}" required></label>
+      <label>Global HTTP req/min (100–20000)<input type="number" name="global_rpm" min="100" max="20000" value="{{ mcp_config.global_rpm }}" required></label>
+    </div>
+    <p class="small muted spacing-top">Server defaults: {{ mcp_defaults.grant_rpm }}/grant, {{ mcp_defaults.user_rpm }}/user, {{ mcp_defaults.ip_rpm }}/IP, {{ mcp_defaults.global_rpm }} global req/min. Unauthenticated requests keep the strict anonymous per-IP limit.</p>
+    <button class="button primary" name="action" value="save">Save rate limits</button>
+  </form>
+</details>
+
+<details class="panel spacing-top detail-disclosure mcp-disclosure" id="mcp-quotas">
+  <summary><span class="mcp-disclosure-head"><strong>Tool quotas (writes &amp; runs)</strong><span class="small muted">writes {{ mcp_config.writes_per_10m }}/10m · runs {{ mcp_config.runs_per_10m }}/10m per grant</span></span></summary>
+  <form action="/admin/mcp/config" method="post"{{ ' data-recent-auth' if recent_auth_needed else '' }}><input type="hidden" name="csrf" value="{{ csrf }}">{{ password_confirmation(recent_auth_needed) }}
+    <div class="mcp-quota-group">
+      <h3>Write tools</h3>
+      <p class="small muted">Decisions, notes, and application tracking updates.</p>
+      <div class="table-scroll">
+        <table class="mcp-quota-table">
+          <thead><tr><th scope="col">Scope</th><th scope="col">Per 10 min</th><th scope="col">Per 24 hours</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">Per grant</th>
+              <td><input type="number" name="writes_per_10m" min="1" max="120" value="{{ mcp_config.writes_per_10m }}" aria-label="Writes / 10m per grant (1–120)" required><span class="small muted mcp-range">1–120</span></td>
+              <td><input type="number" name="writes_per_24h" min="1" max="1000" value="{{ mcp_config.writes_per_24h }}" aria-label="Writes / 24h per grant (1–1000)" required><span class="small muted mcp-range">1–1000</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Per user</th>
+              <td><input type="number" name="user_writes_per_10m" min="1" max="240" value="{{ mcp_config.user_writes_per_10m }}" aria-label="Writes / 10m per user (1–240)" required><span class="small muted mcp-range">1–240</span></td>
+              <td><input type="number" name="user_writes_per_24h" min="1" max="2000" value="{{ mcp_config.user_writes_per_24h }}" aria-label="Writes / 24h per user (1–2000)" required><span class="small muted mcp-range">1–2000</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Global</th>
+              <td><input type="number" name="global_writes_per_10m" min="10" max="5000" value="{{ mcp_config.global_writes_per_10m }}" aria-label="Global writes / 10m (10–5000)" required><span class="small muted mcp-range">10–5000</span></td>
+              <td class="muted">—</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="mcp-quota-group spacing-top">
+      <h3>Run tools</h3>
+      <p class="small muted">Pipeline, collection, and AI evaluation runs (on top of user run and monthly budgets).</p>
+      <div class="table-scroll">
+        <table class="mcp-quota-table">
+          <thead><tr><th scope="col">Scope</th><th scope="col">Per 10 min</th><th scope="col">Per 24 hours</th></tr></thead>
+          <tbody>
+            <tr>
+              <th scope="row">Per grant</th>
+              <td><input type="number" name="runs_per_10m" min="1" max="10" value="{{ mcp_config.runs_per_10m }}" aria-label="Runs / 10m per grant (1–10)" required><span class="small muted mcp-range">1–10</span></td>
+              <td><input type="number" name="runs_per_24h" min="1" max="24" value="{{ mcp_config.runs_per_24h }}" aria-label="Runs / 24h per grant (1–24)" required><span class="small muted mcp-range">1–24</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Per user</th>
+              <td><input type="number" name="user_runs_per_10m" min="1" max="20" value="{{ mcp_config.user_runs_per_10m }}" aria-label="Runs / 10m per user (1–20)" required><span class="small muted mcp-range">1–20</span></td>
+              <td><input type="number" name="user_runs_per_24h" min="1" max="48" value="{{ mcp_config.user_runs_per_24h }}" aria-label="Runs / 24h per user (1–48)" required><span class="small muted mcp-range">1–48</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <p class="small muted spacing-top">Server defaults: writes {{ mcp_defaults.writes_per_10m }}/{{ mcp_defaults.writes_per_24h }} per grant, {{ mcp_defaults.user_writes_per_10m }}/{{ mcp_defaults.user_writes_per_24h }} per user, {{ mcp_defaults.global_writes_per_10m }}/10m global; runs {{ mcp_defaults.runs_per_10m }}/{{ mcp_defaults.runs_per_24h }} per grant, {{ mcp_defaults.user_runs_per_10m }}/{{ mcp_defaults.user_runs_per_24h }} per user.</p>
+    <button class="button primary" name="action" value="save">Save quotas</button>
+  </form>
+</details>
+
+{% if mcp_config.overridden %}
+<section class="panel spacing-top mcp-reset-panel" aria-label="Server defaults">
+  <div class="mcp-reset-bar">
+    <p class="small muted">Dashboard overrides are active. Reset restores all Remote MCP access controls, concurrency, rate limits, and quotas to your <code>.env</code> defaults.</p>
+    <form action="/admin/mcp/config" method="post"{{ ' data-recent-auth' if recent_auth_needed else '' }}><input type="hidden" name="csrf" value="{{ csrf }}">{{ password_confirmation(recent_auth_needed) }}
+      <button class="button" name="action" value="reset" formnovalidate data-confirm="Reset all Remote MCP settings to server .env defaults?">Reset to server defaults</button>
+    </form>
+  </div>
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}
