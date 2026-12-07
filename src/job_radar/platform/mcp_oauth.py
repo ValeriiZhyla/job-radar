@@ -47,7 +47,7 @@ EVENT_RETENTION = 30 * 86400
 RECENT_EVENTS = 5
 REGISTRATION_SETTING = 'mcp_oauth_registration'
 CONFIG_SETTING = 'mcp_oauth_config'
-ENDPOINT_MODES = ('active', 'read_only', 'paused')
+ENDPOINT_MODES = ('disabled', 'active', 'read_only', 'paused')
 # (field_name, env_var, default, min_value, max_value)
 INT_CONFIG_SPECS = (
     ('max_concurrent', 'JOB_RADAR_MCP_MAX_CONCURRENT', 12, 1, 32),
@@ -96,7 +96,7 @@ class ConsentError(ValueError):
 
 @dataclass(frozen=True)
 class MCPConfig:
-    endpoint_mode: str = 'active'
+    endpoint_mode: str = 'disabled'
     registration_open: bool = True
     max_concurrent: int = 12
     max_per_user: int = 3
@@ -144,9 +144,12 @@ def _parse_int(raw, default, low, high):
 
 
 def env_defaults():
-    """Server defaults parsed from JOB_RADAR_MCP_* environment variables (clamped to safe bounds)."""
-    mode_raw = os.getenv('JOB_RADAR_MCP_ENDPOINT_MODE', 'active').strip().lower()
-    mode = mode_raw if mode_raw in ENDPOINT_MODES else 'active'
+    """Server defaults parsed from JOB_RADAR_REMOTE_MCP and JOB_RADAR_MCP_* environment variables."""
+    if enabled():
+        mode_raw = os.getenv('JOB_RADAR_MCP_ENDPOINT_MODE', 'active').strip().lower()
+        mode = mode_raw if mode_raw in ENDPOINT_MODES else 'active'
+    else:
+        mode = 'disabled'
     reg_open = _parse_bool_env('JOB_RADAR_MCP_REGISTRATION_OPEN', True)
     values = {}
     for name, env_var, default, low, high in INT_CONFIG_SPECS:

@@ -53,7 +53,7 @@ Then ask, for example: *"Go through my new AI matches, summarise each in two lin
 
 ## Remote access
 
-Hosted users connect over Streamable HTTP with OAuth instead of stdio ([ADR 0133](adr/0133-remote-mcp-oauth-and-prompt-injection-containment.md)). An operator enables it with `JOB_RADAR_REMOTE_MCP=true` (HTTPS public origin and Secure cookies required). Then add the server URL in your assistant and approve access in the browser:
+Hosted users connect over Streamable HTTP with OAuth instead of stdio ([ADR 0133](adr/0133-remote-mcp-oauth-and-prompt-injection-containment.md)). On any HTTPS deployment with Secure cookies, an administrator can activate it live under **Administration → Remote MCP** (or enable it at startup with `JOB_RADAR_REMOTE_MCP=true`). Then add the server URL in your assistant and approve access in the browser:
 
 ```bash
 claude mcp add --transport http job-radar https://jobs.example.com/mcp
